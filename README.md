@@ -53,17 +53,50 @@ An interactive **Electrical, Computer Engineering & STEM Simulation Workbench** 
 2. Rename `ECE-423` to **`masomo-ece`** and save.
 3. Update your local or AI Studio GitHub sync connection to point to `<your-username>/masomo-ece`.
 
-### 2. Enable GitHub Pages Deployment
+### 2. Choose Your Deployment Method
 
-This repository includes [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which builds with `GITHUB_PAGES=true` (setting Vite's base path to `/masomo-ece/`):
+You can deploy `masomo-ece` to `https://<your-username>.github.io/masomo-ece/` using **either** a clean isolated `gh-pages` branch via `npx` (great when deploying straight from your local machine or when GitHub Actions isn't available) **or** automated GitHub Actions CI/CD.
+
+#### Option A: One-Command Branch Deployment with `npx gh-pages` (Recommended for Quick Local Deploys)
+
+Using a separate `gh-pages` branch keeps all compiled build files (`dist/`) completely out of your `main` source branch history:
+
+1. **Build the GitHub Pages bundle** (sets Vite's base path to `/masomo-ece/`):
+   ```bash
+   GITHUB_PAGES=true npm run build
+   ```
+2. *(Optional)* **Preview the exact subpath build locally** before publishing:
+   ```bash
+   GITHUB_PAGES=true npm run preview
+   # Open http://localhost:4173/masomo-ece/
+   ```
+3. **Prepare static fallback files and publish `dist/` to the `gh-pages` branch**:
+   ```bash
+   touch dist/.nojekyll && cp dist/index.html dist/404.html
+   npx gh-pages -d dist -t
+   ```
+   - `touch dist/.nojekyll` prevents GitHub Pages from stripping or altering static bundle paths with Jekyll.
+   - `cp dist/index.html dist/404.html` ensures deep links or page refreshes resolve cleanly to the SPA entry point.
+   - `npx gh-pages -d dist -t` automatically creates (or updates) a dedicated `gh-pages` branch on GitHub containing **only** the contents of `dist/` (`-t` includes dotfiles like `.nojekyll`), leaving `main` untouched.
+4. **Point GitHub Pages to the `gh-pages` branch**:
+   - Open **Settings → Pages** in your repository.
+   - Under **Build and deployment → Source**, select **Deploy from a branch**.
+   - Choose **`gh-pages`** and **`/ (root)`**, then click **Save**.
+5. **Re-deploying future updates**: Whenever you update `main`, just re-run steps 1 and 3—no commit to `main` is needed for `dist/`.
+
+#### Option B: Automated CI/CD with GitHub Actions
+
+This repository includes [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which automatically runs TypeScript type-checking (`npm run lint`), builds `dist/` with `GITHUB_PAGES=true`, generates `.nojekyll` and `404.html`, and deploys on every push to `main`:
 
 1. Push your changes to the `main` branch.
 2. On GitHub, open **Settings → Pages**.
 3. Under **Build and deployment → Source**, select **GitHub Actions**.
-4. Once the workflow finishes, your static workbench will be live at:
-   `https://<your-username>.github.io/masomo-ece/`
+4. Monitor real-time builds via the status badge at the top of this README or in the **Actions** tab.
 
-> **Using a custom domain?** If you attach a custom domain served at `/`, omit `GITHUB_PAGES=true` or set `base: '/'` in `vite.config.ts`.
+Once published by either method, your static workbench will be live at:
+`https://<your-username>.github.io/masomo-ece/`
+
+> **Using a custom domain?** If you attach a custom domain served at `/`, omit `GITHUB_PAGES=true` (or set `VITE_BASE_PATH=/` during build) so assets resolve from `/`.
 
 ---
 
@@ -82,8 +115,9 @@ npm run lint
 # Build production static bundle (dist/)
 npm run build
 
-# Build production static bundle for GitHub Pages subpath (/masomo-ece/)
+# Build & preview the exact GitHub Pages subpath (/masomo-ece/) locally
 GITHUB_PAGES=true npm run build
+GITHUB_PAGES=true npm run preview
 ```
 
 ---
