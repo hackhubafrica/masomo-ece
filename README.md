@@ -1,5 +1,7 @@
 # masomo-ece
 
+[![Deploy to GitHub Pages](https://github.com/hackhubafrica/masomo-ece/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/hackhubafrica/masomo-ece/actions/workflows/deploy.yml)
+
 An interactive **Electrical, Computer Engineering & STEM Simulation Workbench** built for hands-on visual learning across ten undergraduate courses—combining real-time physics and hardware simulations, D3/Three.js visualizations, step-by-step numerical solvers, timed CAT/exam quizzes, and Markdown study notes sync in a zero-backend static web app.
 
 ---
