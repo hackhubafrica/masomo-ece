@@ -158,6 +158,7 @@ import {
   mergeIncomingNotes,
   saveStudyNotes,
 } from './utils/notesStorage';
+import { applyDocumentTheme, isValidAppTheme } from './utils/themes';
 
 const STORAGE_KEY_423 = 'ece423_study_progress_v1';
 const STORAGE_KEY_433 = 'ece433_control_progress_v1';
@@ -175,7 +176,7 @@ const THEME_STORAGE_KEY = 'ece_theme_v1';
 function loadInitialTheme(): AppTheme {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
+    if (isValidAppTheme(saved)) return saved;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia &&
@@ -636,7 +637,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    applyDocumentTheme(theme);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -2377,10 +2378,6 @@ export default function App() {
     setSolverHighlightTarget({ course: item.course, targetId: item.targetId, nonce });
   };
 
-  const handleToggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopNav
@@ -2390,7 +2387,7 @@ export default function App() {
         onStartCatQuiz={handleStartCatQuiz}
         onOpenSearch={() => setGlobalSearchOpen(true)}
         theme={theme}
-        onToggleTheme={handleToggleTheme}
+        onSelectTheme={setTheme}
       />
 
       <main className="mx-auto w-full max-w-[1360px] flex-1 px-6 py-8 space-y-6">

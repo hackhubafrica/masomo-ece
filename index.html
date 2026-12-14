@@ -26,12 +26,37 @@
     <script>
       (function () {
         try {
+          var darkThemes = {
+            dark: true,
+            'catppuccin-mocha': true,
+            dracula: true,
+            monokai: true,
+            nord: true,
+            'gruvbox-dark': true,
+            'tokyo-night': true
+          };
+          var lightThemes = {
+            light: true,
+            'catppuccin-latte': true,
+            'solarized-light': true
+          };
           var saved = window.localStorage.getItem('ece_theme_v1');
           var prefersDark =
             window.matchMedia &&
             window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (saved === 'dark' || (!saved && prefersDark)) {
+          var resolved =
+            saved && (darkThemes[saved] || lightThemes[saved])
+              ? saved
+              : prefersDark
+              ? 'dark'
+              : 'light';
+          document.documentElement.dataset.theme = resolved;
+          if (darkThemes[resolved]) {
             document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          } else {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.style.colorScheme = 'light';
           }
         } catch (e) {}
       })();

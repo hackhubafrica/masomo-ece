@@ -1,10 +1,11 @@
-import React from 'react';
-import { Moon, Search, Sun } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Moon, Palette, Search, Sun } from 'lucide-react';
 import { COURSE_CATALOG_MAP } from '../data/courseCatalog';
 import { WorkspaceTab } from '../types/ece423';
 import { CourseId } from '../types/ece433';
+import { APP_THEMES, APP_THEME_MAP, AppTheme } from '../utils/themes';
 
-export type AppTheme = 'light' | 'dark';
+export type { AppTheme };
 
 interface TopNavProps {
   course?: CourseId;
@@ -12,7 +13,7 @@ interface TopNavProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   onStartCatQuiz: () => void;
   theme: AppTheme;
-  onToggleTheme: () => void;
+  onSelectTheme: (theme: AppTheme) => void;
   onOpenSearch: () => void;
 }
 
@@ -112,9 +113,38 @@ export const TopNav: React.FC<TopNavProps> = ({
   onSelectTab,
   onStartCatQuiz,
   theme,
-  onToggleTheme,
+  onSelectTheme,
   onOpenSearch,
 }) => {
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const activeThemeDef = APP_THEME_MAP[theme] ?? APP_THEME_MAP.light;
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        themeMenuRef.current &&
+        !themeMenuRef.current.contains(e.target as Node)
+      ) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [themeMenuOpen]);
+
+  const lightThemes = APP_THEMES.filter((t) => t.group === 'light');
+  const darkThemes = APP_THEMES.filter((t) => t.group === 'dark');
   const baseNavItems =
     course === 'tec103'
       ? NAV_ITEMS_103
@@ -217,26 +247,141 @@ export const TopNav: React.FC<TopNavProps> = ({
               ⌘K
             </kbd>
           </button>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-pressed={theme === 'dark'}
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                <span className="hidden sm:inline">Light</span>
-              </>
-            ) : (
-              <>
-                <Moon className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400 shrink-0" />
-                <span className="hidden sm:inline">Dark</span>
-              </>
+          <div ref={themeMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setThemeMenuOpen((v) => !v)}
+              aria-label={`Select color theme (current: ${activeThemeDef.label})`}
+              aria-expanded={themeMenuOpen}
+              aria-haspopup="menu"
+              title={`Theme: ${activeThemeDef.label}`}
+              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+            >
+              <Palette className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span className="hidden sm:inline">{activeThemeDef.shortLabel}</span>
+              <ChevronDown
+                className={`h-3 w-3 opacity-70 transition-transform ${
+                  themeMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {themeMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Workspace color themes"
+                className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-xl space-y-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--text-muted)]">
+                    <Sun className="h-3 w-3" />
+                    <span>Light Themes</span>
+                  </div>
+                  <div className="space-y-1">
+                    {lightThemes.map((item) => {
+                      const active = item.id === theme;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => {
+                            onSelectTheme(item.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          className={`cursor-pointer w-full flex items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                            active
+                              ? 'border-sky-500/70 bg-sky-500/10'
+                              : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className="grid grid-cols-2 h-5 w-5 shrink-0 overflow-hidden rounded border border-[var(--border-strong)]"
+                            >
+                              {item.swatches.map((hex, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] truncate">
+                                {item.tagline}
+                              </div>
+                            </div>
+                          </div>
+                          {active && (
+                            <Check className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2.5">
+                  <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-[var(--text-muted)]">
+                    <Moon className="h-3 w-3" />
+                    <span>Dark &amp; Community Favorites</span>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+                    {darkThemes.map((item) => {
+                      const active = item.id === theme;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => {
+                            onSelectTheme(item.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          className={`cursor-pointer w-full flex items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                            active
+                              ? 'border-sky-500/70 bg-sky-500/10'
+                              : 'border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-surface-muted)]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className="grid grid-cols-2 h-5 w-5 shrink-0 overflow-hidden rounded border border-[var(--border-strong)]"
+                            >
+                              {item.swatches.map((hex, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] truncate">
+                                {item.tagline}
+                              </div>
+                            </div>
+                          </div>
+                          {active && (
+                            <Check className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             )}
-          </button>
+          </div>
           <button
             type="button"
             onClick={onStartCatQuiz}
