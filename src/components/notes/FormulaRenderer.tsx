@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Check, Code, Copy } from 'lucide-react';
+import { Check, Code, Copy, Columns2, Eye } from 'lucide-react';
+import { highlightTexTokens } from './FormulaSyntaxHighlighter';
 
 interface FormulaRendererProps {
   tex: string;
@@ -744,7 +745,7 @@ export const InlineFormula: React.FC<FormulaRendererProps> = ({ tex }) => {
 
 export const FormulaBlock: React.FC<{ tex: string; label?: string }> = ({ tex, label }) => {
   const [copied, setCopied] = useState(false);
-  const [showRaw, setShowRaw] = useState(false);
+  const [viewMode, setViewMode] = useState<'rendered' | 'tex' | 'split'>('rendered');
 
   const normalized = tex.replace(/\r\n/g, '\n').trim();
   const hasEnvironment = /\\begin\{(bmatrix|pmatrix|vmatrix|cases|aligned|align)\}/.test(
@@ -769,25 +770,66 @@ export const FormulaBlock: React.FC<{ tex: string; label?: string }> = ({ tex, l
     }
   };
 
+  const renderedBody = (
+    <div className="px-4 py-4 overflow-x-auto flex flex-col items-center justify-center gap-2.5 text-center">
+      {lines.map((line, idx) => (
+        <div
+          key={idx}
+          className="font-serif text-base md:text-lg text-[var(--text-primary)] leading-relaxed tabular-nums"
+        >
+          {renderMathNode(parseExpression(line), `blk-${idx}`)}
+        </div>
+      ))}
+    </div>
+  );
+
+  const highlightedTexBody = (
+    <pre className="p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] bg-[var(--bg-surface)]/70 overflow-x-auto whitespace-pre-wrap">
+      <code>{highlightTexTokens(normalized, 'fblk')}</code>
+    </pre>
+  );
+
   return (
     <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/60 overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/80 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]/80 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
         <span className="font-semibold text-[var(--text-secondary)]">
           {label || 'Engineering Equation'}
         </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowRaw((v) => !v)}
-            className="cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] whitespace-nowrap"
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div
+            role="group"
+            aria-label="Formula display mode"
+            className="inline-flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
           >
-            <Code className="h-3 w-3" />
-            <span>{showRaw ? 'Rendered' : 'TeX'}</span>
-          </button>
+            {(
+              [
+                { id: 'rendered', label: 'Rendered', Icon: Eye },
+                { id: 'tex', label: 'TeX', Icon: Code },
+                { id: 'split', label: 'Split', Icon: Columns2 },
+              ] as const
+            ).map(({ id, label: btnLabel, Icon }) => {
+              const active = viewMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setViewMode(id)}
+                  className={`cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  <span>{btnLabel}</span>
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={handleCopy}
-            className="cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] whitespace-nowrap"
+            className="cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
           >
             {copied ? (
               <>
@@ -804,20 +846,12 @@ export const FormulaBlock: React.FC<{ tex: string; label?: string }> = ({ tex, l
         </div>
       </div>
 
-      {showRaw ? (
-        <pre className="p-3.5 font-mono text-xs text-[var(--text-primary)] overflow-x-auto whitespace-pre-wrap">
-          {normalized}
-        </pre>
-      ) : (
-        <div className="px-4 py-4 overflow-x-auto flex flex-col items-center gap-2.5 text-center">
-          {lines.map((line, idx) => (
-            <div
-              key={idx}
-              className="font-serif text-base md:text-lg text-[var(--text-primary)] leading-relaxed tabular-nums"
-            >
-              {renderMathNode(parseExpression(line), `blk-${idx}`)}
-            </div>
-          ))}
+      {viewMode === 'rendered' && renderedBody}
+      {viewMode === 'tex' && highlightedTexBody}
+      {viewMode === 'split' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)]">
+          {renderedBody}
+          {highlightedTexBody}
         </div>
       )}
     </div>

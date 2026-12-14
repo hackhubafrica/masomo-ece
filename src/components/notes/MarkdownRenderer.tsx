@@ -1,5 +1,6 @@
 import React from 'react';
 import { FormulaBlock, InlineFormula } from './FormulaRenderer';
+import { highlightCodeTokens } from './FormulaSyntaxHighlighter';
 import { InteractiveMarkdownTable, TableColumnAlign } from './InteractiveMarkdownTable';
 
 interface MarkdownRendererProps {
@@ -230,7 +231,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) 
               </div>
             )}
             <pre className="p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre overflow-x-auto">
-              <code>{codeLines.join('\n')}</code>
+              <code>{highlightCodeTokens(codeLines.join('\n'), lang)}</code>
             </pre>
           </div>
         );

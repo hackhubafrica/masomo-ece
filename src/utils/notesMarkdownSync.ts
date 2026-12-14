@@ -75,6 +75,128 @@ export function serializeNoteToMarkdown(note: StudyNote): string {
   return `${lines.join('\n')}\n`;
 }
 
+export interface PreparedMarkdownFile {
+  note: StudyNote;
+  filename: string;
+  markdown: string;
+}
+
+export function buildUniqueNoteFilenames(
+  notesToExport: StudyNote[]
+): PreparedMarkdownFile[] {
+  const usedNames = new Set<string>();
+  return notesToExport.map((note, idx) => {
+    let fname = noteFilename(note);
+    if (usedNames.has(fname)) {
+      const suffix = slugify(note.id).slice(-4) || String(idx + 1);
+      fname = `${fname.replace(/\.md$/, '')}-${suffix}.md`;
+    }
+    usedNames.add(fname);
+    return {
+      note,
+      filename: fname,
+      markdown: serializeNoteToMarkdown(note),
+    };
+  });
+}
+
+export function buildSingleMarkdownBundle(
+  notesToExport: StudyNote[],
+  options?: {
+    bundleTitle?: string;
+    resolveTopicTitle?: (topicId: string) => string;
+  }
+): string {
+  const sorted = [...notesToExport].sort((a, b) => {
+    if (a.course !== b.course) return a.course.localeCompare(b.course);
+    if (Boolean(a.isHighlighted) !== Boolean(b.isHighlighted)) {
+      return a.isHighlighted ? -1 : 1;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+
+  const uniqueCourses = Array.from(
+    new Set(sorted.map((n) => n.course.toUpperCase()))
+  );
+  const exportedIso = new Date().toISOString();
+  const title = options?.bundleTitle?.trim() || 'Masomo Study Notes Export';
+
+  const headerLines = [
+    '---',
+    `title: ${title}`,
+    `exportedAt: ${exportedIso}`,
+    `noteCount: ${sorted.length}`,
+    `courses: [${uniqueCourses.join(', ')}]`,
+    '---',
+    '',
+    `# ${title}`,
+    '',
+    `Exported **${sorted.length}** study note${sorted.length === 1 ? '' : 's'} across **${uniqueCourses.length}** course${uniqueCourses.length === 1 ? '' : 's'} on ${new Date().toLocaleDateString()}.`,
+    '',
+    '## Contents',
+    '',
+    ...sorted.map((note, index) => {
+      const tags = normalizeNoteTags(note.tags);
+      const tagText = tags.length > 0 ? ` · ${tags.map((t) => `#${t}`).join(' ')}` : '';
+      return `${index + 1}. **${note.course.toUpperCase()}** — ${note.title}${tagText}`;
+    }),
+  ];
+
+  const sections = sorted.map((note) => {
+    const tags = normalizeNoteTags(note.tags);
+    const topicLabel =
+      note.topicId === 'general'
+        ? 'General Course Note'
+        : options?.resolveTopicTitle?.(note.topicId) ?? note.topicId;
+    const updatedLabel = new Date(note.updatedAt).toLocaleString();
+    const metaParts = [
+      `**Course:** ${note.course.toUpperCase()}`,
+      `**Topic:** ${topicLabel}`,
+      `**Updated:** ${updatedLabel}`,
+      ...(note.isHighlighted ? ['**Highlighted:** Yes'] : []),
+      ...(tags.length > 0 ? [`**Tags:** ${tags.map((t) => `#${t}`).join(' ')}`] : []),
+    ];
+
+    return [
+      `## ${note.course.toUpperCase()} · ${note.title}`,
+      '',
+      metaParts.join(' · '),
+      '',
+      note.content.trim() || '_No note body written yet._',
+    ].join('\n');
+  });
+
+  return `${headerLines.join('\n')}\n\n---\n\n${sections.join('\n\n---\n\n')}\n`;
+}
+
+export function triggerMarkdownDownload(filename: string, body: string): void {
+  const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadNotesIndividually(
+  notesToExport: StudyNote[],
+  onProgress?: (completed: number, total: number) => void
+): Promise<PreparedMarkdownFile[]> {
+  const prepared = buildUniqueNoteFilenames(notesToExport);
+  for (let i = 0; i < prepared.length; i += 1) {
+    const item = prepared[i];
+    triggerMarkdownDownload(item.filename, item.markdown);
+    onProgress?.(i + 1, prepared.length);
+    if (i < prepared.length - 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 140));
+    }
+  }
+  return prepared;
+}
+
 function parseFrontmatterTags(rawValue: string | undefined, extraListItems: string[]): string[] {
   const combined: string[] = [...extraListItems];
   if (rawValue) {

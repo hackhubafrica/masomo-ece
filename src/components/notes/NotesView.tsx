@@ -4,12 +4,15 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   Code,
+  Code2,
   Download,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
+  Files,
   FileText,
   FolderOpen,
   FolderSync,
@@ -21,6 +24,8 @@ import {
   List,
   ListChecks,
   Lock,
+  Maximize2,
+  Minimize2,
   Plus,
   Quote,
   RefreshCw,
@@ -44,6 +49,8 @@ import { CourseId } from '../../types/ece433';
 import { StudyNote } from '../../types/notes';
 import { extractFlashcardsFromNotes } from '../../utils/noteFlashcards';
 import {
+  buildSingleMarkdownBundle,
+  downloadNotesIndividually,
   fetchBundledRepoNotes,
   fetchGitHubRepoNotes,
   GitHubRepoStatus,
@@ -56,6 +63,7 @@ import {
   serializeNoteToMarkdown,
   supportsDirectoryPicker,
   syncNotesToLocalDirectory,
+  triggerMarkdownDownload,
   verifyGitHubRepoAccess,
 } from '../../utils/notesMarkdownSync';
 import {
@@ -64,6 +72,11 @@ import {
   FormulaStudioPanel,
   TableBuilderPanel,
 } from './MarkdownAssistPanels';
+import {
+  extractFormulasFromMarkdown,
+  highlightMarkdownWithFormulas,
+  highlightTexTokens,
+} from './FormulaSyntaxHighlighter';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { NotesFlashcardDeck } from './NotesFlashcardDeck';
 
@@ -157,6 +170,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [notesWorkspaceMode, setNotesWorkspaceMode] = useState<'editor' | 'flashcards'>('editor');
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
+  const [isFullPreview, setIsFullPreview] = useState(false);
+  const [syntaxHighlightEnabled, setSyntaxHighlightEnabled] = useState(true);
   const [activeComposer, setActiveComposer] = useState<'none' | 'table' | 'formula'>('none');
   const [studioInitialTex, setStudioInitialTex] = useState('');
   const [builderInitialTable, setBuilderInitialTable] = useState<ExtractedMarkdownTable | null>(null);
@@ -173,6 +188,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [justSavedAt, setJustSavedAt] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportScope, setExportScope] = useState<'all' | 'course'>('all');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const [showSyncPanel, setShowSyncPanel] = useState(false);
   const [githubRepoInput, setGithubRepoInput] = useState(() => loadSavedGitHubConfig().repoSpec);
@@ -192,6 +215,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorBackdropRef = useRef<HTMLPreElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const fileUploadRef = useRef<HTMLInputElement | null>(null);
   const folderUploadRef = useRef<HTMLInputElement | null>(null);
 
@@ -531,18 +556,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setActiveComposer('none');
   };
 
-  const downloadMarkdownFile = (filename: string, body: string) => {
-    const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
   const handleExportCurrentNote = () => {
     const now = Date.now();
     const noteObj: StudyNote = {
@@ -556,13 +569,84 @@ export const NotesView: React.FC<NotesViewProps> = ({
       createdAt: now,
       updatedAt: now,
     };
-    downloadMarkdownFile(noteFilename(noteObj), serializeNoteToMarkdown(noteObj));
+    triggerMarkdownDownload(
+      noteFilename(noteObj),
+      serializeNoteToMarkdown(noteObj)
+    );
   };
 
-  const handleExportAllCourseNotes = () => {
-    if (courseNotes.length === 0) return;
-    const combined = courseNotes.map((n) => serializeNoteToMarkdown(n)).join('\n');
-    downloadMarkdownFile(`${activeCourse}_study_notes_bundle.md`, combined);
+  const handleExportSingleFile = (scope: 'all' | 'course' = exportScope) => {
+    const targetNotes = scope === 'all' ? notes : courseNotes;
+    if (targetNotes.length === 0) {
+      setExportNotice({
+        kind: 'error',
+        text: 'There are no saved study notes to export yet.',
+      });
+      setShowExportMenu(false);
+      return;
+    }
+
+    const bundleTitle =
+      scope === 'all'
+        ? 'Masomo — All Saved Study Notes'
+        : `${courseCatalog.code} (${courseCatalog.title}) — Study Notes`;
+    const filename =
+      scope === 'all'
+        ? 'masomo-all-study-notes.md'
+        : `${activeCourse}-study-notes.md`;
+
+    const combined = buildSingleMarkdownBundle(targetNotes, {
+      bundleTitle,
+      resolveTopicTitle: (id) => KNOWLEDGE_NODE_MAP[id]?.title ?? id,
+    });
+    triggerMarkdownDownload(filename, combined);
+    setExportNotice({
+      kind: 'success',
+      text: `Exported ${targetNotes.length} saved study note(s) into ${filename}.`,
+    });
+    setShowExportMenu(false);
+  };
+
+  const handleExportIndividualFiles = async (
+    scope: 'all' | 'course' = exportScope
+  ) => {
+    const targetNotes = scope === 'all' ? notes : courseNotes;
+    if (targetNotes.length === 0) {
+      setExportNotice({
+        kind: 'error',
+        text: 'There are no saved study notes to export yet.',
+      });
+      setShowExportMenu(false);
+      return;
+    }
+
+    setExportBusy(true);
+    setShowExportMenu(false);
+    setExportNotice({
+      kind: 'success',
+      text: `Preparing ${targetNotes.length} individual .md file(s)...`,
+    });
+    try {
+      await downloadNotesIndividually(targetNotes, (done, total) => {
+        setExportNotice({
+          kind: 'success',
+          text:
+            done < total
+              ? `Downloading individual .md files (${done}/${total})...`
+              : `Downloaded ${total} individual .md file(s) with YAML frontmatter.`,
+        });
+      });
+    } catch (err) {
+      setExportNotice({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not download individual Markdown files.',
+      });
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   const handlePullBundledRepo = async () => {
@@ -585,8 +669,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
   };
 
-  const handleSyncToLocalFolder = async () => {
-    const targetNotes = courseNotes.length > 0 ? courseNotes : notes;
+  const handleSyncToLocalFolder = async (
+    scope: 'all' | 'course' = exportScope
+  ) => {
+    const targetNotes = scope === 'all' ? notes : courseNotes;
     if (targetNotes.length === 0) {
       setSyncStatus({
         kind: 'error',
@@ -879,6 +965,90 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const linkedTopic =
     draftTopicId !== 'general' ? KNOWLEDGE_NODE_MAP[draftTopicId] : undefined;
 
+  const extractedFormulas = useMemo(
+    () => extractFormulasFromMarkdown(draftContent),
+    [draftContent]
+  );
+
+  const wordCount = useMemo(() => {
+    const trimmed = draftContent.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [draftContent]);
+
+  const highlightedEditorNodes = useMemo(
+    () =>
+      syntaxHighlightEnabled
+        ? highlightMarkdownWithFormulas(draftContent)
+        : null,
+    [draftContent, syntaxHighlightEnabled]
+  );
+
+  const syncEditorBackdropScroll = (el: HTMLTextAreaElement) => {
+    if (editorBackdropRef.current) {
+      editorBackdropRef.current.scrollTop = el.scrollTop;
+      editorBackdropRef.current.scrollLeft = el.scrollLeft;
+    }
+  };
+
+  const toggleFullPreview = () => {
+    setIsFullPreview((prev) => {
+      const next = !prev;
+      if (next) {
+        setEditorMode('preview');
+      } else if (editorMode === 'preview') {
+        setEditorMode('split');
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowExportMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowExportMenu(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showExportMenu]);
+
+  useEffect(() => {
+    if (notesWorkspaceMode !== 'editor') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === 'p'
+      ) {
+        e.preventDefault();
+        setIsFullPreview((prev) => {
+          const next = !prev;
+          if (next) {
+            setEditorMode('preview');
+          } else if (editorMode === 'preview') {
+            setEditorMode('split');
+          }
+          return next;
+        });
+      } else if (e.key === 'Escape' && isFullPreview) {
+        setIsFullPreview(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editorMode, isFullPreview, notesWorkspaceMode]);
+
   return (
     <div className="space-y-6">
       {/* Hidden file/folder inputs for universal .md rendering */}
@@ -970,15 +1140,148 @@ export const NotesView: React.FC<NotesViewProps> = ({
             <span>GitHub &amp; Folder Sync</span>
           </button>
 
-          {courseNotes.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExportAllCourseNotes}
-              className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export Course (.md)</span>
-            </button>
+          {notes.length > 0 && (
+            <div ref={exportMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={exportBusy}
+                onClick={() => setShowExportMenu((v) => !v)}
+                aria-expanded={showExportMenu}
+                aria-haspopup="menu"
+                className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  showExportMenu
+                    ? 'border-sky-600 dark:border-sky-500 bg-sky-50 dark:bg-sky-950/30 text-sky-800 dark:text-sky-200'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>{exportBusy ? 'Exporting...' : 'Export Notes'}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${
+                    showExportMenu ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {showExportMenu && (
+                <div
+                  role="menu"
+                  aria-label="Export saved study notes options"
+                  className="absolute right-0 z-30 mt-2 w-80 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-lg space-y-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+                      Export Scope
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Notes export scope"
+                      className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setExportScope('all')}
+                        aria-pressed={exportScope === 'all'}
+                        className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                          exportScope === 'all'
+                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        All Notes ({notes.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExportScope('course')}
+                        aria-pressed={exportScope === 'course'}
+                        className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                          exportScope === 'course'
+                            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {courseCatalog.code} ({courseNotes.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={
+                        (exportScope === 'all' ? notes.length : courseNotes.length) === 0
+                      }
+                      onClick={() => handleExportSingleFile(exportScope)}
+                      className="cursor-pointer w-full flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-2.5 text-left hover:border-sky-500/60 hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 transition-colors"
+                    >
+                      <FileText className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          Single Markdown File (.md)
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                          Combine {exportScope === 'all' ? notes.length : courseNotes.length} note
+                          {(exportScope === 'all' ? notes.length : courseNotes.length) === 1
+                            ? ''
+                            : 's'}{' '}
+                          with contents index into one .md file
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={
+                        exportBusy ||
+                        (exportScope === 'all' ? notes.length : courseNotes.length) === 0
+                      }
+                      onClick={() => handleExportIndividualFiles(exportScope)}
+                      className="cursor-pointer w-full flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-2.5 text-left hover:border-sky-500/60 hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 transition-colors"
+                    >
+                      <Files className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                          Individual .md Files
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5 tabular-nums">
+                          Download {exportScope === 'all' ? notes.length : courseNotes.length}{' '}
+                          separate .md files with YAML frontmatter
+                        </div>
+                      </div>
+                    </button>
+
+                    {supportsDirectoryPicker() && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={
+                          syncBusy ||
+                          (exportScope === 'all' ? notes.length : courseNotes.length) === 0
+                        }
+                        onClick={() => {
+                          setShowExportMenu(false);
+                          setShowSyncPanel(true);
+                          void handleSyncToLocalFolder(exportScope);
+                        }}
+                        className="cursor-pointer w-full flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-2.5 text-left hover:border-sky-500/60 hover:bg-[var(--bg-surface-muted)] disabled:opacity-45 transition-colors"
+                      >
+                        <FolderSync className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[var(--text-primary)]">
+                            Write Individual Files to Folder
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                            Pick a local directory to write .md files + manifest
+                          </div>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
 
           <button
@@ -994,6 +1297,34 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </button>
         </div>
       </div>
+
+      {exportNotice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            exportNotice.kind === 'success'
+              ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+              : 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {exportNotice.kind === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+            )}
+            <span className="truncate">{exportNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            aria-label="Dismiss export notification"
+            className="cursor-pointer rounded p-1 opacity-75 hover:opacity-100 shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Repository / Local Folder Sync Panel */}
       {showSyncPanel && (
@@ -1244,11 +1575,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <button
                   type="button"
                   disabled={syncBusy}
-                  onClick={handleSyncToLocalFolder}
+                  onClick={() => handleSyncToLocalFolder('all')}
                   className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <FolderSync className="h-3.5 w-3.5" />
-                  <span>Push Notes to Folder</span>
+                  <span>Push All to Folder</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy || notes.length === 0}
+                  onClick={() => handleExportSingleFile('all')}
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>All as 1 .md</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportBusy || notes.length === 0}
+                  onClick={() => handleExportIndividualFiles('all')}
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Files className="h-3.5 w-3.5" />
+                  <span>All Individual .md</span>
                 </button>
                 <button
                   type="button"
@@ -1321,9 +1670,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           }}
         />
       ) : (
-      /* Main 2-Column Notes Workspace */
+      /* Main 2-Column Notes Workspace (expands to full width in Full Preview) */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Sidebar: Search, Course Topic & Tag Filter Bar + Saved Notes */}
+        {!isFullPreview && (
         <aside className="lg:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
           {/* Search & Filter Controls Above Notes List */}
           <div className="space-y-3">
@@ -1606,10 +1956,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
             )}
           </div>
         </aside>
+        )}
 
         {/* Right Workspace: Topic Association + Markdown Editor & Preview */}
-        <section className="lg:col-span-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-5">
-          {/* Topic Association & Title */}
+        <section
+          className={`${
+            isFullPreview ? 'lg:col-span-12' : 'lg:col-span-8'
+          } rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-5`}
+        >
+          {/* Topic Association & Title (compact in Full Preview reading mode) */}
+          {!isFullPreview && (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
             <div className="md:col-span-6 space-y-1">
               <label
@@ -1679,7 +2035,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             </div>
           </div>
+          )}
 
+          {/* Custom Tags & Topic Context (hidden in distraction-free Full Preview) */}
+          {!isFullPreview && (
+          <>
           {/* Custom Tags Editor Row */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1801,14 +2161,26 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </div>
               {linkedTopic.keyFormula && (
                 <div className="font-mono text-xs text-[var(--text-secondary)] tabular-nums">
-                  {linkedTopic.keyFormula}
+                  {highlightTexTokens(linkedTopic.keyFormula, 'linked-topic')}
                 </div>
               )}
             </div>
           )}
+          </>
+          )}
 
           {/* Markdown Toolbar & Mode Switch */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--border-subtle)] py-2.5">
+            {isFullPreview ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                <Eye className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  Full Markdown Preview
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Press Esc or Ctrl+Shift+P to return to editor</span>
+              </div>
+            ) : (
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
@@ -1902,38 +2274,87 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <span className="hidden sm:inline">Table</span>
               </button>
             </div>
+            )}
 
-            <div
-              role="tablist"
-              aria-label="Markdown editor view mode"
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
-            >
-              {(
-                [
-                  { id: 'write', label: 'Write', Icon: FileText },
-                  { id: 'split', label: 'Split', Icon: SplitSquareHorizontal },
-                  { id: 'preview', label: 'Preview', Icon: Eye },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = editorMode === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setEditorMode(id)}
-                    className={`cursor-pointer inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Icon className="h-3 w-3" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              {(editorMode === 'write' || editorMode === 'split') && !isFullPreview && (
+                <button
+                  type="button"
+                  onClick={() => setSyntaxHighlightEnabled((v) => !v)}
+                  aria-pressed={syntaxHighlightEnabled}
+                  title="Toggle TeX formula & Markdown syntax highlighting in the editor"
+                  className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    syntaxHighlightEnabled
+                      ? 'border-sky-500/60 bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                  <span>Formula Syntax</span>
+                </button>
+              )}
+
+              <div
+                role="tablist"
+                aria-label="Markdown editor view mode"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
+              >
+                {(
+                  [
+                    { id: 'write', label: 'Write', Icon: FileText },
+                    { id: 'split', label: 'Split', Icon: SplitSquareHorizontal },
+                    { id: 'preview', label: 'Preview', Icon: Eye },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = editorMode === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setEditorMode(id);
+                        if (id !== 'preview') {
+                          setIsFullPreview(false);
+                        }
+                      }}
+                      className={`cursor-pointer inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleFullPreview}
+                aria-pressed={isFullPreview}
+                title="Toggle Full-Width Markdown Preview (Ctrl+Shift+P)"
+                className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  isFullPreview
+                    ? 'border-sky-600 dark:border-sky-500 bg-sky-600 text-white'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {isFullPreview ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Exit Full Preview</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Full Preview</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1961,40 +2382,187 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {/* Editor + Live Preview Grid */}
           <div
             className={`grid gap-4 ${
-              editorMode === 'split' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
+              !isFullPreview && editorMode === 'split'
+                ? 'grid-cols-1 xl:grid-cols-2'
+                : 'grid-cols-1'
             }`}
           >
-            {(editorMode === 'write' || editorMode === 'split') && (
+            {!isFullPreview && (editorMode === 'write' || editorMode === 'split') && (
               <div className="space-y-1.5">
                 <label htmlFor="markdown-note-textarea" className="sr-only">
                   Markdown study note content
                 </label>
-                <textarea
-                  id="markdown-note-textarea"
-                  ref={textareaRef}
-                  rows={16}
-                  value={draftContent}
-                  onChange={(e) => {
-                    setDraftContent(e.target.value);
-                    setHasUnsavedChanges(true);
-                  }}
-                  placeholder={
-                    'Write Markdown study notes here...\n\n# Key Equations\n- Use $$...$$ for display formula blocks and $...$ for inline math\n- Use | Col 1 | Col 2 | tables or click Table / Formula above\n- Use ==text== to highlight critical takeaways'
-                  }
-                  className="w-full min-h-[380px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40 resize-y"
-                />
+                {syntaxHighlightEnabled ? (
+                  <div className="relative w-full min-h-[380px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] focus-within:ring-2 focus-within:ring-sky-500/40 overflow-hidden">
+                    <pre
+                      ref={editorBackdropRef}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 m-0 overflow-y-auto whitespace-pre-wrap break-words p-3.5 font-mono text-xs leading-6 text-[var(--text-primary)] select-none"
+                    >
+                      {draftContent ? (
+                        <>
+                          {highlightedEditorNodes}
+                          {draftContent.endsWith('\n') ? '\n' : null}
+                        </>
+                      ) : null}
+                    </pre>
+                    <textarea
+                      id="markdown-note-textarea"
+                      ref={textareaRef}
+                      rows={16}
+                      spellCheck={false}
+                      value={draftContent}
+                      onScroll={(e) => syncEditorBackdropScroll(e.currentTarget)}
+                      onChange={(e) => {
+                        setDraftContent(e.target.value);
+                        setHasUnsavedChanges(true);
+                        syncEditorBackdropScroll(e.currentTarget);
+                      }}
+                      placeholder={
+                        'Write Markdown study notes here...\n\n# Key Equations\n- Use $$...$$ for display formula blocks and $...$ for inline math\n- Use | Col 1 | Col 2 | tables or click Table / Formula above\n- Use ==text== to highlight critical takeaways'
+                      }
+                      className="relative z-10 block w-full min-h-[380px] overflow-y-auto bg-transparent p-3.5 font-mono text-xs leading-6 text-transparent caret-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-y selection:bg-sky-500/25"
+                    />
+                  </div>
+                ) : (
+                  <textarea
+                    id="markdown-note-textarea"
+                    ref={textareaRef}
+                    rows={16}
+                    value={draftContent}
+                    onChange={(e) => {
+                      setDraftContent(e.target.value);
+                      setHasUnsavedChanges(true);
+                    }}
+                    placeholder={
+                      'Write Markdown study notes here...\n\n# Key Equations\n- Use $$...$$ for display formula blocks and $...$ for inline math\n- Use | Col 1 | Col 2 | tables or click Table / Formula above\n- Use ==text== to highlight critical takeaways'
+                    }
+                    className="w-full min-h-[380px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] p-3.5 font-mono text-xs leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40 resize-y"
+                  />
+                )}
               </div>
             )}
 
-            {(editorMode === 'preview' || editorMode === 'split') && (
-              <div className="min-h-[380px] max-h-[540px] overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4">
-                <div className="mb-3 pb-2 border-b border-[var(--border-subtle)] text-[11px] font-semibold text-[var(--text-muted)]">
-                  Rendered Preview
-                </div>
-                <MarkdownRenderer markdown={draftContent} />
+            {(isFullPreview || editorMode === 'preview' || editorMode === 'split') && (
+              <div
+                className={`rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] ${
+                  isFullPreview
+                    ? 'p-6 sm:p-8'
+                    : 'min-h-[380px] max-h-[540px] overflow-y-auto p-4'
+                }`}
+              >
+                {isFullPreview ? (
+                  <div className="mx-auto max-w-4xl space-y-6">
+                    <div className="border-b border-[var(--border-subtle)] pb-4 space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] text-balance">
+                            {draftTitle.trim() || `${courseCatalog.code} Study Note`}
+                          </h2>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)] tabular-nums">
+                            <span className="font-semibold text-[var(--text-secondary)]">
+                              {courseCatalog.code}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {linkedTopic ? linkedTopic.title : 'General Course Note'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{wordCount} words</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{extractedFormulas.length} formula{extractedFormulas.length === 1 ? '' : 's'}</span>
+                            {draftTags.length > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[var(--text-secondary)]">
+                                  {draftTags.map((t) => `#${t}`).join(' ')}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsFullPreview(false);
+                              setEditorMode('write');
+                            }}
+                            className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Edit Markdown</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsFullPreview(false);
+                              setEditorMode('split');
+                            }}
+                            className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                          >
+                            <SplitSquareHorizontal className="h-3.5 w-3.5" />
+                            <span>Split View</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <MarkdownRenderer markdown={draftContent} />
+                  </div>
+                ) : (
+                  <>
+                    <div className="mb-3 pb-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                      <span>Rendered Preview</span>
+                      <span>
+                        {wordCount} words · {extractedFormulas.length} formula{extractedFormulas.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <MarkdownRenderer markdown={draftContent} />
+                  </>
+                )}
               </div>
             )}
           </div>
+
+          {/* Detected Formulas Strip (TeX syntax highlighted; click to load in Formula Studio) */}
+          {extractedFormulas.length > 0 && (
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-[var(--text-secondary)] tabular-nums">
+                  Detected Formulas ({extractedFormulas.length})
+                </span>
+                <span className="text-[var(--text-muted)]">
+                  Click any expression to inspect or edit in Formula Studio
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {extractedFormulas.slice(0, 12).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (isFullPreview) {
+                        setIsFullPreview(false);
+                        setEditorMode('split');
+                      }
+                      openFormulaStudio(item.tex);
+                    }}
+                    title={`Line ${item.line} (${item.kind}) — Open in Formula Studio`}
+                    className="cursor-pointer inline-flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-left hover:border-sky-500/60 hover:bg-[var(--bg-surface-muted)] transition-colors max-w-full"
+                  >
+                    <span className="text-[10px] font-mono text-[var(--text-muted)] tabular-nums shrink-0">
+                      {item.kind === 'block' ? '$$' : '$'} L{item.line}
+                    </span>
+                    <code className="font-mono text-[11px] truncate max-w-[260px] text-[var(--text-primary)]">
+                      {highlightTexTokens(item.tex.replace(/\s+/g, ' '), item.id)}
+                    </code>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Footer Save Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
