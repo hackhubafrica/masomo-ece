@@ -1,28 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
+  CheckCircle2,
   Code,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   FolderSync,
   GitBranch,
   Heading2,
   Highlighter,
+  KeyRound,
+  Layers,
   List,
   ListChecks,
+  Lock,
   Plus,
   Quote,
   RefreshCw,
   Save,
   Search,
+  Sigma,
   SplitSquareHorizontal,
   Table,
+  Tag,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { COURSE_CATALOG_MAP } from '../../data/courseCatalog';
 import {
@@ -32,17 +42,30 @@ import {
 } from '../../data/knowledgeGraphData';
 import { CourseId } from '../../types/ece433';
 import { StudyNote } from '../../types/notes';
+import { extractFlashcardsFromNotes } from '../../utils/noteFlashcards';
 import {
   fetchBundledRepoNotes,
   fetchGitHubRepoNotes,
+  GitHubRepoStatus,
+  normalizeNoteTag,
+  normalizeNoteTags,
   noteFilename,
   parseUploadedMarkdownFiles,
+  pushNotesToGitHubRepo,
   readNotesFromLocalDirectory,
   serializeNoteToMarkdown,
   supportsDirectoryPicker,
   syncNotesToLocalDirectory,
+  verifyGitHubRepoAccess,
 } from '../../utils/notesMarkdownSync';
+import {
+  ExtractedMarkdownTable,
+  extractTableRangeAtCursor,
+  FormulaStudioPanel,
+  TableBuilderPanel,
+} from './MarkdownAssistPanels';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { NotesFlashcardDeck } from './NotesFlashcardDeck';
 
 interface NotesViewProps {
   activeCourse: CourseId;
@@ -55,6 +78,23 @@ interface NotesViewProps {
 }
 
 type EditorMode = 'write' | 'split' | 'preview';
+type GitHubExportScope = 'current' | 'course' | 'all';
+
+const GITHUB_CONFIG_STORAGE_KEY = 'ece_github_repo_config_v1';
+
+function loadSavedGitHubConfig(): { repoSpec: string; branch: string } {
+  try {
+    const raw = window.localStorage.getItem(GITHUB_CONFIG_STORAGE_KEY);
+    if (!raw) return { repoSpec: '', branch: '' };
+    const parsed = JSON.parse(raw) as Partial<{ repoSpec: string; branch: string }>;
+    return {
+      repoSpec: typeof parsed.repoSpec === 'string' ? parsed.repoSpec : '',
+      branch: typeof parsed.branch === 'string' ? parsed.branch : '',
+    };
+  } catch {
+    return { repoSpec: '', branch: '' };
+  }
+}
 
 function formatNoteDate(ts: number): string {
   try {
@@ -111,10 +151,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
 
   const [selectedTopicFilter, setSelectedTopicFilter] = useState<string>('all');
+  const [selectedTagFilter, setSelectedTagFilter] = useState<string>('all');
   const [onlyHighlighted, setOnlyHighlighted] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [notesWorkspaceMode, setNotesWorkspaceMode] = useState<'editor' | 'flashcards'>('editor');
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
+  const [activeComposer, setActiveComposer] = useState<'none' | 'table' | 'formula'>('none');
+  const [studioInitialTex, setStudioInitialTex] = useState('');
+  const [builderInitialTable, setBuilderInitialTable] = useState<ExtractedMarkdownTable | null>(null);
 
   const [draftId, setDraftId] = useState<string | null>(null);
   const [draftTopicId, setDraftTopicId] = useState<string>(
@@ -122,44 +167,86 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
   const [draftHighlighted, setDraftHighlighted] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [justSavedAt, setJustSavedAt] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [showSyncPanel, setShowSyncPanel] = useState(false);
-  const [githubRepoInput, setGithubRepoInput] = useState('');
+  const [githubRepoInput, setGithubRepoInput] = useState(() => loadSavedGitHubConfig().repoSpec);
+  const [githubBranchInput, setGithubBranchInput] = useState(() => loadSavedGitHubConfig().branch);
+  // Personal access token is strictly held in React session memory (never persisted to localStorage)
+  const [githubToken, setGithubToken] = useState('');
+  const [showGithubToken, setShowGithubToken] = useState(false);
+  const [githubExportScope, setGithubExportScope] = useState<GitHubExportScope>('course');
+  const [githubCommitMessage, setGithubCommitMessage] = useState('');
+  const [verifiedRepoStatus, setVerifiedRepoStatus] = useState<GitHubRepoStatus | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{
     kind: 'success' | 'error';
     text: string;
+    linkUrl?: string;
+    linkLabel?: string;
   } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileUploadRef = useRef<HTMLInputElement | null>(null);
   const folderUploadRef = useRef<HTMLInputElement | null>(null);
 
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const note of courseNotes) {
+      for (const tag of normalizeNoteTags(note.tags)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.tag.localeCompare(b.tag)));
+  }, [courseNotes]);
+
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qWithoutHash = q.replace(/^#+/, '');
     return courseNotes.filter((n) => {
+      const noteTags = normalizeNoteTags(n.tags);
       if (onlyHighlighted && !n.isHighlighted && !n.content.includes('==')) {
         return false;
       }
       if (selectedTopicFilter !== 'all' && n.topicId !== selectedTopicFilter) {
         return false;
       }
+      if (selectedTagFilter !== 'all' && !noteTags.includes(selectedTagFilter)) {
+        return false;
+      }
       if (!q) return true;
-      const topicTitle =
-        n.topicId === 'general'
-          ? 'general course note'
-          : (KNOWLEDGE_NODE_MAP[n.topicId]?.title ?? '').toLowerCase();
+      const linked = n.topicId !== 'general' ? KNOWLEDGE_NODE_MAP[n.topicId] : undefined;
+      const topicTitle = linked ? linked.title.toLowerCase() : 'general course note';
+      const moduleLabel = linked ? linked.moduleLabel.toLowerCase() : '';
       return (
         n.title.toLowerCase().includes(q) ||
         n.content.toLowerCase().includes(q) ||
-        topicTitle.includes(q)
+        topicTitle.includes(q) ||
+        moduleLabel.includes(q) ||
+        noteTags.some((tag) => tag.includes(qWithoutHash))
       );
     });
-  }, [courseNotes, selectedTopicFilter, onlyHighlighted, searchQuery]);
+  }, [courseNotes, selectedTopicFilter, selectedTagFilter, onlyHighlighted, searchQuery]);
+
+  const hasActiveFilters =
+    selectedTopicFilter !== 'all' ||
+    selectedTagFilter !== 'all' ||
+    onlyHighlighted ||
+    searchQuery.trim().length > 0;
+
+  const resetAllFilters = () => {
+    setSelectedTopicFilter('all');
+    setSelectedTagFilter('all');
+    setOnlyHighlighted(false);
+    setSearchQuery('');
+  };
 
   const annotatedTopicCount = useMemo(() => {
     const ids = new Set(
@@ -182,6 +269,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setDraftTopicId(note.topicId);
     setDraftTitle(note.title);
     setDraftContent(note.content);
+    setDraftTags(normalizeNoteTags(note.tags));
+    setTagInput('');
     setDraftHighlighted(Boolean(note.isHighlighted));
     setHasUnsavedChanges(false);
     setConfirmDeleteId(null);
@@ -189,6 +278,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   useEffect(() => {
     setSelectedTopicFilter('all');
+    setSelectedTagFilter('all');
     setOnlyHighlighted(false);
     setSearchQuery('');
     setConfirmDeleteId(null);
@@ -212,12 +302,44 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setDraftTopicId(defaultTopic?.id ?? 'general');
       setDraftTitle('');
       setDraftContent('');
+      setDraftTags([]);
+      setTagInput('');
       setDraftHighlighted(false);
       setHasUnsavedChanges(false);
     }
     // Reset draft when active course changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCourse]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        GITHUB_CONFIG_STORAGE_KEY,
+        JSON.stringify({
+          repoSpec: githubRepoInput,
+          branch: githubBranchInput,
+        })
+      );
+    } catch {
+      // Ignore storage quota issues cleanly
+    }
+  }, [githubRepoInput, githubBranchInput]);
+
+  const addDraftTags = (rawInput: string) => {
+    const pieces = rawInput
+      .split(',')
+      .map((item) => normalizeNoteTag(item))
+      .filter(Boolean);
+    if (pieces.length === 0) return;
+    setDraftTags((prev) => normalizeNoteTags([...prev, ...pieces]));
+    setTagInput('');
+    setHasUnsavedChanges(true);
+  };
+
+  const removeDraftTag = (tagToRemove: string) => {
+    setDraftTags((prev) => prev.filter((t) => t !== tagToRemove));
+    setHasUnsavedChanges(true);
+  };
 
   const startNewNoteForTopic = (topicId?: string) => {
     const chosenId =
@@ -236,10 +358,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ? `## ${topic.title}\n\n${topic.keyFormula ? `**Key Formula:** ==\`${topic.keyFormula}\`==\n\n` : ''}${topic.summary}\n\n### Key Takeaways & Exam Checks\n- [ ] Verify derivation steps\n- [ ] Practice numerical example\n`
         : `## ${courseCatalog.code} Overview Notes\n\n- `
     );
+    setDraftTags(selectedTagFilter !== 'all' ? [selectedTagFilter] : []);
+    setTagInput('');
     setDraftHighlighted(false);
     setHasUnsavedChanges(true);
     setConfirmDeleteId(null);
     window.setTimeout(() => textareaRef.current?.focus(), 40);
+  };
+
+  const resolvePendingTags = () => {
+    if (!tagInput.trim()) return normalizeNoteTags(draftTags);
+    const pending = tagInput
+      .split(',')
+      .map((item) => normalizeNoteTag(item))
+      .filter(Boolean);
+    return normalizeNoteTags([...draftTags, ...pending]);
   };
 
   const handleSaveCurrent = () => {
@@ -249,6 +382,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ? KNOWLEDGE_NODE_MAP[draftTopicId].title
         : `${courseCatalog.code} Study Note`);
 
+    const finalTags = resolvePendingTags();
     const now = Date.now();
     const existing = selectedNoteId
       ? courseNotes.find((n) => n.id === selectedNoteId)
@@ -261,6 +395,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       topicId: draftTopicId,
       title: cleanTitle,
       content: draftContent,
+      tags: finalTags,
       isHighlighted: draftHighlighted,
       sourcePath: existing?.sourcePath,
       createdAt: existing?.createdAt ?? now,
@@ -271,6 +406,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setSelectedNoteId(noteToSave.id);
     setDraftId(noteToSave.id);
     setDraftTitle(cleanTitle);
+    setDraftTags(finalTags);
+    setTagInput('');
     setHasUnsavedChanges(false);
     setJustSavedAt(now);
   };
@@ -288,6 +425,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         setDraftTopicId(courseTopics[0]?.id ?? 'general');
         setDraftTitle('');
         setDraftContent('');
+        setDraftTags([]);
+        setTagInput('');
         setDraftHighlighted(false);
         setHasUnsavedChanges(false);
       }
@@ -319,6 +458,79 @@ export const NotesView: React.FC<NotesViewProps> = ({
     });
   };
 
+  const openFormulaStudio = (prefillTex?: string) => {
+    if (activeComposer === 'formula' && !prefillTex) {
+      setActiveComposer('none');
+      return;
+    }
+    const el = textareaRef.current;
+    const selectedText =
+      el && el.selectionEnd > el.selectionStart
+        ? draftContent.slice(el.selectionStart, el.selectionEnd).replace(/^\$\$|\$\$$/g, '').trim()
+        : '';
+    setStudioInitialTex(prefillTex?.trim() || selectedText);
+    setActiveComposer('formula');
+  };
+
+  const openTableBuilder = () => {
+    if (activeComposer === 'table') {
+      setActiveComposer('none');
+      setBuilderInitialTable(null);
+      return;
+    }
+    const cursorPos = textareaRef.current?.selectionStart ?? 0;
+    const detected = extractTableRangeAtCursor(draftContent, cursorPos);
+    setBuilderInitialTable(detected);
+    setActiveComposer('table');
+  };
+
+  const handleLoadTableAtCursor = (): boolean => {
+    const cursorPos = textareaRef.current?.selectionStart ?? 0;
+    const detected = extractTableRangeAtCursor(draftContent, cursorPos);
+    if (!detected) return false;
+    setBuilderInitialTable(detected);
+    return true;
+  };
+
+  const handleApplyTable = (
+    markdownTable: string,
+    replaceRange: { start: number; end: number } | null
+  ) => {
+    if (replaceRange) {
+      const next =
+        draftContent.slice(0, replaceRange.start) +
+        markdownTable +
+        draftContent.slice(replaceRange.end);
+      setDraftContent(next);
+      setHasUnsavedChanges(true);
+      setActiveComposer('none');
+      setBuilderInitialTable(null);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        const cursorPos = replaceRange.start + markdownTable.length;
+        el.setSelectionRange(cursorPos, cursorPos);
+      });
+      return;
+    }
+
+    insertSnippet(`\n${markdownTable}\n`);
+    setActiveComposer('none');
+    setBuilderInitialTable(null);
+  };
+
+  const handleInsertFormulaBlock = (tex: string) => {
+    insertSnippet(`\n$$\n${tex.trim()}\n$$\n`);
+    setActiveComposer('none');
+  };
+
+  const handleInsertFormulaInline = (tex: string) => {
+    const singleLine = tex.trim().replace(/\s*\n\s*/g, ' ');
+    insertSnippet(`$${singleLine}$`);
+    setActiveComposer('none');
+  };
+
   const downloadMarkdownFile = (filename: string, body: string) => {
     const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -339,6 +551,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       topicId: draftTopicId,
       title: draftTitle.trim() || `${courseCatalog.code} Study Note`,
       content: draftContent,
+      tags: resolvePendingTags(),
       isHighlighted: draftHighlighted,
       createdAt: now,
       updatedAt: now,
@@ -477,13 +690,43 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
   };
 
-  const handlePullFromGitHub = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleVerifyGitHubRepo = async () => {
     if (!githubRepoInput.trim()) return;
     setSyncBusy(true);
     setSyncStatus(null);
     try {
-      const imported = await fetchGitHubRepoNotes(githubRepoInput, activeCourse);
+      const status = await verifyGitHubRepoAccess(githubRepoInput, githubToken);
+      setVerifiedRepoStatus(status);
+      if (!githubBranchInput.trim()) {
+        setGithubBranchInput(status.defaultBranch);
+      }
+      setSyncStatus({
+        kind: 'success',
+        text: `Connected to ${status.fullName} (${status.isPrivate ? 'Private' : 'Public'}, default branch: ${status.defaultBranch})${status.viewerLogin ? ` as @${status.viewerLogin}` : ''}.`,
+        linkUrl: status.htmlUrl,
+        linkLabel: 'Open repository on GitHub',
+      });
+    } catch (err) {
+      setVerifiedRepoStatus(null);
+      setSyncStatus({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not verify GitHub repository access.',
+      });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handlePullFromGitHub = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!githubRepoInput.trim()) return;
+    setSyncBusy(true);
+    setSyncStatus(null);
+    try {
+      const imported = await fetchGitHubRepoNotes(githubRepoInput, activeCourse, {
+        branch: githubBranchInput,
+        token: githubToken,
+      });
       onImportNotes(imported, `GitHub (${githubRepoInput.trim()})`);
       const firstForActive = imported.find((n) => n.course === activeCourse);
       if (firstForActive) {
@@ -491,7 +734,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       }
       setSyncStatus({
         kind: 'success',
-        text: `Fetched and rendered ${imported.length} Markdown note(s) from GitHub.`,
+        text: `Pulled and rendered ${imported.length} Markdown note(s) from GitHub.`,
       });
     } catch (err) {
       setSyncStatus({
@@ -502,6 +745,136 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setSyncBusy(false);
     }
   };
+
+  const handlePushToGitHub = async () => {
+    if (!githubRepoInput.trim()) {
+      setSyncStatus({
+        kind: 'error',
+        text: 'Enter your target GitHub repository path (e.g. username/ee-notes/notes).',
+      });
+      return;
+    }
+    if (!githubToken.trim()) {
+      setSyncStatus({
+        kind: 'error',
+        text: 'Enter a GitHub Personal Access Token to push Markdown files.',
+      });
+      return;
+    }
+
+    let targetNotes: StudyNote[] = [];
+    if (githubExportScope === 'current') {
+      if (!draftTitle.trim() && !draftContent.trim()) {
+        setSyncStatus({
+          kind: 'error',
+          text: 'Write or select a note before exporting the current note.',
+        });
+        return;
+      }
+      const now = Date.now();
+      const existing = selectedNoteId
+        ? courseNotes.find((n) => n.id === selectedNoteId)
+        : undefined;
+      const finalTags = resolvePendingTags();
+      const currentNote: StudyNote = {
+        id: existing?.id ?? draftId ?? `note-${activeCourse}-${now}`,
+        course: activeCourse,
+        topicId: draftTopicId,
+        title:
+          draftTitle.trim() ||
+          (draftTopicId !== 'general' && KNOWLEDGE_NODE_MAP[draftTopicId]
+            ? KNOWLEDGE_NODE_MAP[draftTopicId].title
+            : `${courseCatalog.code} Study Note`),
+        content: draftContent,
+        tags: finalTags,
+        isHighlighted: draftHighlighted,
+        sourcePath: existing?.sourcePath,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      onSaveNote(currentNote);
+      setSelectedNoteId(currentNote.id);
+      setDraftId(currentNote.id);
+      setDraftTags(finalTags);
+      setTagInput('');
+      setHasUnsavedChanges(false);
+      setJustSavedAt(now);
+      targetNotes = [currentNote];
+    } else if (githubExportScope === 'course') {
+      targetNotes = courseNotes;
+    } else {
+      targetNotes = notes;
+    }
+
+    if (targetNotes.length === 0) {
+      setSyncStatus({
+        kind: 'error',
+        text: 'There are no saved notes in the selected export scope.',
+      });
+      return;
+    }
+
+    setSyncBusy(true);
+    setSyncStatus(null);
+    try {
+      const result = await pushNotesToGitHubRepo({
+        repoSpec: githubRepoInput,
+        branch: githubBranchInput,
+        token: githubToken,
+        notesToPush: targetNotes,
+        commitMessage: githubCommitMessage,
+      });
+      setSyncStatus({
+        kind: 'success',
+        text: `Synced ${targetNotes.length} note(s) to ${result.owner}/${result.repo} (${result.branch}) · ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged.`,
+        linkUrl: result.folderUrl.startsWith('https://github.com/') ? result.folderUrl : undefined,
+        linkLabel: 'View folder on GitHub',
+      });
+    } catch (err) {
+      setSyncStatus({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to push notes to GitHub.',
+      });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const courseFlashcardCount = useMemo(
+    () => extractFlashcardsFromNotes(courseNotes).length,
+    [courseNotes]
+  );
+
+  const activeDraftNote = useMemo<StudyNote | null>(() => {
+    if (!draftTitle.trim() && !draftContent.trim()) return null;
+    const now = Date.now();
+    const existing = selectedNoteId
+      ? courseNotes.find((n) => n.id === selectedNoteId)
+      : undefined;
+    return {
+      id: existing?.id ?? draftId ?? `note-${activeCourse}-draft`,
+      course: activeCourse,
+      topicId: draftTopicId,
+      title: draftTitle.trim() || `${courseCatalog.code} Current Note`,
+      content: draftContent,
+      tags: normalizeNoteTags(draftTags),
+      isHighlighted: draftHighlighted,
+      sourcePath: existing?.sourcePath,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: existing?.updatedAt ?? now,
+    };
+  }, [
+    activeCourse,
+    courseCatalog.code,
+    courseNotes,
+    draftContent,
+    draftHighlighted,
+    draftId,
+    draftTags,
+    draftTitle,
+    draftTopicId,
+    selectedNoteId,
+  ]);
 
   const linkedTopic =
     draftTopicId !== 'general' ? KNOWLEDGE_NODE_MAP[draftTopicId] : undefined;
@@ -548,6 +921,41 @@ export const NotesView: React.FC<NotesViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Notes workspace mode"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={notesWorkspaceMode === 'editor'}
+              onClick={() => setNotesWorkspaceMode('editor')}
+              className={`cursor-pointer inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                notesWorkspaceMode === 'editor'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>Editor</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={notesWorkspaceMode === 'flashcards'}
+              onClick={() => setNotesWorkspaceMode('flashcards')}
+              className={`cursor-pointer inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                notesWorkspaceMode === 'flashcards'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Flashcards ({courseFlashcardCount})</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowSyncPanel((v) => !v)}
@@ -559,7 +967,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             }`}
           >
             <FolderSync className="h-3.5 w-3.5" />
-            <span>Folder &amp; Repo Sync</span>
+            <span>GitHub &amp; Folder Sync</span>
           </button>
 
           {courseNotes.length > 0 && (
@@ -575,7 +983,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
           <button
             type="button"
-            onClick={() => startNewNoteForTopic()}
+            onClick={() => {
+              setNotesWorkspaceMode('editor');
+              startNewNoteForTopic();
+            }}
             className={`cursor-pointer inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${courseRelations.accentButtonClass}`}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -587,17 +998,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
       {/* Repository / Local Folder Sync Panel */}
       {showSyncPanel && (
         <section
-          aria-label="Repository and Local Folder Markdown Sync"
-          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4"
+          aria-label="GitHub Repository and Local Folder Markdown Sync"
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-5"
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Sync Markdown Notes with Repository or Local Folder
+                Sync Markdown Notes with GitHub or Local Folder
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 Notes serialize with YAML frontmatter (course, topicId, title, highlights) so they
-                can be pushed to a folder or Git repository and rendered back anytime.
+                can be pushed to your GitHub repository or local folder and rendered back anytime.
               </p>
             </div>
             <button
@@ -611,15 +1022,223 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            {/* Personal GitHub Repository PAT Sync */}
+            <form
+              onSubmit={handlePullFromGitHub}
+              className="xl:col-span-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <GitBranch className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  <span>Personal GitHub Repository Sync</span>
+                </div>
+                {verifiedRepoStatus && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                    {verifiedRepoStatus.isPrivate && (
+                      <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                    )}
+                    <span>{verifiedRepoStatus.fullName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{verifiedRepoStatus.isPrivate ? 'Private' : 'Public'}</span>
+                    {verifiedRepoStatus.viewerLogin && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>@{verifiedRepoStatus.viewerLogin}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div className="sm:col-span-8 space-y-1">
+                  <label
+                    htmlFor="github-repo-input"
+                    className="block text-[11px] font-semibold text-[var(--text-muted)]"
+                  >
+                    Repository &amp; Folder Path
+                  </label>
+                  <input
+                    id="github-repo-input"
+                    type="text"
+                    value={githubRepoInput}
+                    onChange={(e) => {
+                      setGithubRepoInput(e.target.value);
+                      setVerifiedRepoStatus(null);
+                    }}
+                    placeholder="username/ee-notes/notes"
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                  />
+                </div>
+                <div className="sm:col-span-4 space-y-1">
+                  <label
+                    htmlFor="github-branch-input"
+                    className="block text-[11px] font-semibold text-[var(--text-muted)]"
+                  >
+                    Branch (optional)
+                  </label>
+                  <input
+                    id="github-branch-input"
+                    type="text"
+                    value={githubBranchInput}
+                    onChange={(e) => setGithubBranchInput(e.target.value)}
+                    placeholder="main"
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="github-pat-input"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)]"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    <span>Personal Access Token (session memory only)</span>
+                  </label>
+                  {githubToken && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGithubToken('');
+                        setVerifiedRepoStatus(null);
+                      }}
+                      className="cursor-pointer text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                    >
+                      Clear token
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      id="github-pat-input"
+                      type={showGithubToken ? 'text' : 'password'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={githubToken}
+                      onChange={(e) => {
+                        setGithubToken(e.target.value);
+                        setVerifiedRepoStatus(null);
+                      }}
+                      placeholder="Paste your GitHub Personal Access Token (needed to push or read private repos)"
+                      className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-3 pr-9 py-1.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowGithubToken((v) => !v)}
+                      aria-label={showGithubToken ? 'Hide personal access token' : 'Show personal access token'}
+                      className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      {showGithubToken ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncBusy || !githubRepoInput.trim()}
+                    onClick={handleVerifyGitHubRepo}
+                    className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] disabled:opacity-45 whitespace-nowrap shrink-0"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Verify</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Needs <span className="font-mono">Contents: Read &amp; write</span> (fine-grained) or{' '}
+                  <span className="font-mono">repo</span> scope. Kept in memory for this session only and never written to browser storage.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end pt-1 border-t border-[var(--border-subtle)]">
+                <div className="sm:col-span-6 space-y-1">
+                  <span className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Export Scope
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="GitHub export scope"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] p-1"
+                  >
+                    {(
+                      [
+                        { id: 'current', label: 'Current Note' },
+                        { id: 'course', label: `${courseCatalog.code} (${courseNotes.length})` },
+                        { id: 'all', label: `All (${notes.length})` },
+                      ] as const
+                    ).map((opt) => {
+                      const active = githubExportScope === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setGithubExportScope(opt.id)}
+                          aria-pressed={active}
+                          className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                            active
+                              ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-6 space-y-1">
+                  <label
+                    htmlFor="github-commit-msg"
+                    className="block text-[11px] font-semibold text-[var(--text-muted)]"
+                  >
+                    Commit Message (optional)
+                  </label>
+                  <input
+                    id="github-commit-msg"
+                    type="text"
+                    value={githubCommitMessage}
+                    onChange={(e) => setGithubCommitMessage(e.target.value)}
+                    placeholder={`Sync ${courseCatalog.code} study notes`}
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={syncBusy || !githubRepoInput.trim() || !githubToken.trim()}
+                  onClick={handlePushToGitHub}
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{syncBusy ? 'Syncing...' : 'Export & Push to GitHub'}</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={syncBusy || !githubRepoInput.trim()}
+                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Pull &amp; Render from GitHub</span>
+                </button>
+              </div>
+            </form>
+
             {/* Local Folder Sync */}
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-3">
+            <div className="xl:col-span-5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-3">
               <div className="text-xs font-bold text-[var(--text-primary)]">
-                Local Folder / Git Working Directory
+                Local Folder / Working Directory
               </div>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                Write `.md` files directly to a local folder, or select an existing folder of
-                Markdown notes to parse and render in the workspace.
+                Write <span className="font-mono">.md</span> files directly to a local folder, or
+                select an existing folder of Markdown notes to parse and render in the workspace.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -651,132 +1270,230 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
               </div>
             </div>
-
-            {/* Public GitHub Repo Folder Pull */}
-            <form
-              onSubmit={handlePullFromGitHub}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-4 space-y-3"
-            >
-              <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                <GitBranch className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                <span>Pull &amp; Render from GitHub Repository Folder</span>
-              </div>
-              <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                Enter a public repository path (`owner/repo/folder` or full GitHub tree URL) to
-                fetch `.md` notes and render them into your workspace.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={githubRepoInput}
-                  onChange={(e) => setGithubRepoInput(e.target.value)}
-                  placeholder="owner/repo/notes"
-                  aria-label="GitHub repository folder path"
-                  className="flex-1 min-w-[180px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
-                />
-                <button
-                  type="submit"
-                  disabled={syncBusy || !githubRepoInput.trim()}
-                  className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-sky-500 disabled:opacity-45 whitespace-nowrap shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Fetch &amp; Render</span>
-                </button>
-              </div>
-            </form>
           </div>
 
           {syncStatus && (
             <div
               role="status"
-              className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
                 syncStatus.kind === 'success'
                   ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
                   : 'border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
               }`}
             >
-              {syncStatus.text}
+              <div className="flex items-center gap-2">
+                {syncStatus.kind === 'success' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                )}
+                <span>{syncStatus.text}</span>
+              </div>
+              {syncStatus.linkUrl && (
+                <a
+                  href={syncStatus.linkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80 whitespace-nowrap shrink-0"
+                >
+                  <span>{syncStatus.linkLabel ?? 'Open on GitHub'}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
             </div>
           )}
         </section>
       )}
 
-      {/* Main 2-Column Notes Workspace */}
+      {notesWorkspaceMode === 'flashcards' ? (
+        <NotesFlashcardDeck
+          courseCode={courseCatalog.code}
+          accentButtonClass={courseRelations.accentButtonClass}
+          courseNotes={courseNotes}
+          filteredNotes={filteredNotes}
+          activeDraftNote={activeDraftNote}
+          onBackToEditor={(noteId) => {
+            if (noteId) {
+              const target = courseNotes.find((n) => n.id === noteId);
+              if (target) loadNoteIntoDraft(target);
+            }
+            setNotesWorkspaceMode('editor');
+          }}
+        />
+      ) : (
+      /* Main 2-Column Notes Workspace */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Sidebar: Saved Notes & Topic Filter */}
-        <aside className="lg:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4">
-          <div className="space-y-2.5">
+        {/* Left Sidebar: Search, Course Topic & Tag Filter Bar + Saved Notes */}
+        <aside className="lg:col-span-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
+          {/* Search & Filter Controls Above Notes List */}
+          <div className="space-y-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search ${courseCatalog.code} notes...`}
-                aria-label="Filter saved notes"
-                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] pl-8 pr-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                placeholder={`Search ${courseCatalog.code} notes, topics, or #tags...`}
+                aria-label="Search Markdown notes by title, content, topic, or tag"
+                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] pl-8 pr-8 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search query"
+                  className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="notes-topic-filter"
-                className="text-[11px] font-semibold text-[var(--text-muted)]"
+            {/* Course Topic Filter */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="notes-topic-filter"
+                  className="text-[11px] font-semibold text-[var(--text-muted)]"
+                >
+                  Course Topic
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setOnlyHighlighted((v) => !v)}
+                  aria-pressed={onlyHighlighted}
+                  className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                    onlyHighlighted
+                      ? 'border-amber-400 dark:border-amber-600 bg-amber-100/80 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Highlighter className="h-3 w-3" />
+                  <span>Highlighted ({highlightedCount})</span>
+                </button>
+              </div>
+
+              <select
+                id="notes-topic-filter"
+                value={selectedTopicFilter}
+                onChange={(e) => setSelectedTopicFilter(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
               >
-                Filter by Topic
-              </label>
-              <button
-                type="button"
-                onClick={() => setOnlyHighlighted((v) => !v)}
-                aria-pressed={onlyHighlighted}
-                className={`cursor-pointer inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  onlyHighlighted
-                    ? 'border-amber-400 dark:border-amber-600 bg-amber-100/80 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Highlighter className="h-3 w-3" />
-                <span>Highlighted ({highlightedCount})</span>
-              </button>
+                <option value="all">
+                  All {courseCatalog.code} Topics ({courseNotes.length})
+                </option>
+                <option value="general">
+                  General Course Notes (
+                  {courseNotes.filter((n) => n.topicId === 'general').length})
+                </option>
+                {groupedTopics.map(([modLabel, topics]) => (
+                  <optgroup key={modLabel} label={modLabel}>
+                    {topics.map((t) => {
+                      const count = courseNotes.filter((n) => n.topicId === t.id).length;
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({count})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                ))}
+              </select>
             </div>
 
-            <select
-              id="notes-topic-filter"
-              value={selectedTopicFilter}
-              onChange={(e) => setSelectedTopicFilter(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-sky-500/40"
-            >
-              <option value="all">
-                All {courseCatalog.code} Topics ({courseNotes.length})
-              </option>
-              <option value="general">
-                General Course Notes (
-                {courseNotes.filter((n) => n.topicId === 'general').length})
-              </option>
-              {groupedTopics.map(([modLabel, topics]) => (
-                <optgroup key={modLabel} label={modLabel}>
-                  {topics.map((t) => {
-                    const count = courseNotes.filter((n) => n.topicId === t.id).length;
+            {/* Custom Tag Filter Bar */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)]">
+                  <Tag className="h-3 w-3" />
+                  <span>Filter by Tag</span>
+                </span>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="cursor-pointer text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Reset filters
+                  </button>
+                )}
+              </div>
+
+              {availableTags.length > 0 ? (
+                <div
+                  role="group"
+                  aria-label="Filter notes by custom tag"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTagFilter('all')}
+                    aria-pressed={selectedTagFilter === 'all'}
+                    className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                      selectedTagFilter === 'all'
+                        ? 'border-sky-600 dark:border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    All Tags
+                  </button>
+                  {availableTags.map(({ tag, count }) => {
+                    const active = selectedTagFilter === tag;
                     return (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({count})
-                      </option>
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setSelectedTagFilter(active ? 'all' : tag)}
+                        aria-pressed={active}
+                        className={`cursor-pointer rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                          active
+                            ? 'border-sky-600 dark:border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 font-semibold'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        #{tag} ({count})
+                      </button>
                     );
                   })}
-                </optgroup>
-              ))}
-            </select>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Add custom tags to a note in the editor to filter here.
+                </p>
+              )}
+            </div>
           </div>
 
-          <div className="border-t border-[var(--border-subtle)] pt-3">
+          <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)] tabular-nums">
+            <span>
+              Showing {filteredNotes.length} of {courseNotes.length} note
+              {courseNotes.length === 1 ? '' : 's'}
+            </span>
+            {selectedTagFilter !== 'all' && (
+              <span className="font-medium text-sky-700 dark:text-sky-400">
+                #{selectedTagFilter}
+              </span>
+            )}
+          </div>
+
+          <div>
             {filteredNotes.length === 0 ? (
               <div className="py-6 text-center space-y-3">
                 <FileText className="h-7 w-7 mx-auto text-[var(--text-muted)] opacity-60" />
                 <div className="text-xs text-[var(--text-muted)] px-2">
                   {courseNotes.length === 0
                     ? `No saved notes for ${courseCatalog.code} yet. Pick a topic to create your first Markdown note.`
-                    : 'No saved notes match your current search or topic filter.'}
+                    : 'No saved notes match your current search, topic, or tag filter.'}
                 </div>
+                {hasActiveFilters && courseNotes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                  >
+                    Clear active filters
+                  </button>
+                )}
                 {courseNotes.length === 0 && courseTopics.length > 0 && (
                   <div className="flex flex-col gap-1.5 pt-2 text-left">
                     <span className="text-[11px] font-semibold text-[var(--text-muted)] px-1">
@@ -803,6 +1520,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     note.topicId === 'general'
                       ? 'General Course Note'
                       : KNOWLEDGE_NODE_MAP[note.topicId]?.title ?? note.topicId;
+                  const noteTags = normalizeNoteTags(note.tags);
 
                   return (
                     <div
@@ -832,6 +1550,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             <span aria-hidden="true">·</span>
                             <span className="shrink-0">{formatNoteDate(note.updatedAt)}</span>
                           </div>
+                          {noteTags.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                              {noteTags.map((tag, idx) => (
+                                <React.Fragment key={tag}>
+                                  {idx > 0 && <span aria-hidden="true">·</span>}
+                                  <span
+                                    className={
+                                      selectedTagFilter === tag
+                                        ? 'font-semibold text-sky-700 dark:text-sky-400'
+                                        : undefined
+                                    }
+                                  >
+                                    #{tag}
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          )}
                         </button>
 
                         {confirmDeleteId === note.id ? (
@@ -944,6 +1680,84 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           </div>
 
+          {/* Custom Tags Editor Row */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="note-tag-input"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)]"
+              >
+                <Tag className="h-3 w-3" />
+                <span>Custom Tags</span>
+              </label>
+              {availableTags.some((item) => !draftTags.includes(item.tag)) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-[var(--text-muted)]">Quick add:</span>
+                  {availableTags
+                    .filter((item) => !draftTags.includes(item.tag))
+                    .slice(0, 4)
+                    .map((item) => (
+                      <button
+                        key={item.tag}
+                        type="button"
+                        onClick={() => addDraftTags(item.tag)}
+                        className="cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
+                      >
+                        + #{item.tag}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3 py-2">
+              {draftTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => removeDraftTag(tag)}
+                  title={`Remove tag #${tag}`}
+                  className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs font-medium text-[var(--text-primary)] hover:border-rose-400 dark:hover:border-rose-700 hover:text-rose-700 dark:hover:text-rose-300 whitespace-nowrap shrink-0"
+                >
+                  <span>#{tag}</span>
+                  <X className="h-3 w-3 opacity-70" />
+                </button>
+              ))}
+              <input
+                id="note-tag-input"
+                type="text"
+                value={tagInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val.includes(',')) {
+                    addDraftTags(val);
+                  } else {
+                    setTagInput(val);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addDraftTags(tagInput);
+                  } else if (e.key === 'Backspace' && !tagInput && draftTags.length > 0) {
+                    removeDraftTag(draftTags[draftTags.length - 1]);
+                  }
+                }}
+                placeholder="Add tag (press Enter or comma, e.g. exam-core, lab-2)..."
+                className="flex-1 min-w-[180px] bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+              {tagInput.trim() && (
+                <button
+                  type="button"
+                  onClick={() => addDraftTags(tagInput)}
+                  className="cursor-pointer rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap shrink-0"
+                >
+                  Add Tag
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Linked Topic Context Strip */}
           {linkedTopic && (
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3.5 space-y-2">
@@ -960,13 +1774,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        insertSnippet(
-                          `\n**Formula (${linkedTopic.title}):** ==\`${linkedTopic.keyFormula}\`==\n`
-                        )
+                        insertSnippet(`\n$$\n${linkedTopic.keyFormula}\n$$\n`)
                       }
                       className="cursor-pointer font-semibold text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap"
                     >
-                      Insert Formula
+                      Insert Formula Block
                     </button>
                   )}
                   <button
@@ -1065,15 +1877,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  insertSnippet(
-                    '\n| Symbol | Meaning | Units |\n| --- | --- | --- |\n| x | Variable | - |\n'
-                  )
-                }
-                title="Insert Markdown Table"
-                className="cursor-pointer rounded border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
+                onClick={() => openFormulaStudio()}
+                title="Open Engineering Formula Studio ($$...$$)"
+                className={`cursor-pointer inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeComposer === 'formula'
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Sigma className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Formula</span>
+              </button>
+              <button
+                type="button"
+                onClick={openTableBuilder}
+                title="Open Interactive Table Builder"
+                className={`cursor-pointer inline-flex items-center gap-1 rounded border px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeComposer === 'table'
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]'
+                }`}
               >
                 <Table className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Table</span>
               </button>
             </div>
 
@@ -1111,6 +1937,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           </div>
 
+          {activeComposer === 'formula' && (
+            <FormulaStudioPanel
+              initialTex={studioInitialTex}
+              onInsertBlock={handleInsertFormulaBlock}
+              onInsertInline={handleInsertFormulaInline}
+              onClose={() => setActiveComposer('none')}
+            />
+          )}
+
+          {activeComposer === 'table' && (
+            <TableBuilderPanel
+              initialTable={builderInitialTable}
+              onLoadTableAtCursor={handleLoadTableAtCursor}
+              onApplyTable={handleApplyTable}
+              onClose={() => {
+                setActiveComposer('none');
+                setBuilderInitialTable(null);
+              }}
+            />
+          )}
+
           {/* Editor + Live Preview Grid */}
           <div
             className={`grid gap-4 ${
@@ -1132,7 +1979,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     setHasUnsavedChanges(true);
                   }}
                   placeholder={
-                    'Write Markdown study notes here...\n\n# Key Equations\n- Use ==text== to highlight critical takeaways\n- Use **bold** for theorems and `inline code` for formulas'
+                    'Write Markdown study notes here...\n\n# Key Equations\n- Use $$...$$ for display formula blocks and $...$ for inline math\n- Use | Col 1 | Col 2 | tables or click Table / Formula above\n- Use ==text== to highlight critical takeaways'
                   }
                   className="w-full min-h-[380px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-sky-500/40 resize-y"
                 />
@@ -1192,6 +2039,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 };

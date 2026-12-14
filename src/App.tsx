@@ -3089,6 +3089,8 @@ export default function App() {
                       activeLab={activeMpuLab}
                       onSelectLab={setMpuLab}
                       onOpenTheory={handleOpenMpuTheory}
+                      onSaveNote={handleSaveStudyNote}
+                      onOpenNotes={() => setActiveTab(WorkspaceTab.NOTES)}
                       highlightTarget={labHighlightTarget}
                     />
                   )}

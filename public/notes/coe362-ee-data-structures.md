@@ -3,6 +3,7 @@ id: note-ee-dsa-structures
 course: coe362
 topicId: dsa-multi-linked
 title: Essential Data Structures for Electrical Engineers
+tags: [ring-buffer, sparse-matrix, isr-safe, exam-core]
 isHighlighted: true
 createdAt: 1765312620000
 updatedAt: 1765312620000

@@ -325,6 +325,7 @@ const LAB_ENTRIES: GlobalSearchItem[] = [
   labItem('ece382', MpuLabType.INTERRUPT_CONTROLLER, '6. Interrupt Controller Lab', 'IM 0/1/2 vectors & Z80 PIO / 8255 daisy-chain priority', 'im0 im1 im2 iei ieo'),
   labItem('ece382', MpuLabType.ESP32_PERIPHERALS, '7. ESP32 GPIO, PWM & ADC Lab', 'DevKit v1 pin rules, LEDC PWM oscilloscope & 12-bit SAR ADC', 'gpio pwm esp32'),
   labItem('ece382', MpuLabType.INTEL_X86_ISA, '8. Intel x86 ISA Lab', '8086 real-mode segmentation, IA-32 & x86-64 virtual paging', 'segment offset cr3'),
+  labItem('ece382', MpuLabType.MULTIPLIER_TENSOR_LAB, '9. Binary Multiplier, Wallace & Tensor Core Lab', '6-T FinFET AND cell, half/full adder, 4/8-bit array multiplier, Wallace 3:2 tree & pipelined MAC', 'array multiplier wallace tree carry save booth adder tensor core'),
 
   // ECE 481
   labItem('ece481', MpuLabType.PIO_DECODER, '1. 74LS138 + Z80 PIO / EPROM Map', 'Port mapping (84H–87H) & EPROM/RAM hardware decoding', '84h 87h port'),
@@ -337,6 +338,8 @@ const LAB_ENTRIES: GlobalSearchItem[] = [
   labItem('ece481', MpuLabType.INTEL_X86_ISA, '8. Intel x86 ISA Lab', '8086 segmentation, IA-32 & x86-64 paging', 'x86 paging'),
   labItem('ece481', MpuLabType.INTEL_ARCHITECTURE, '9. Intel Architecture Lab', 'x86-64 calling convention, out-of-order pipeline & branch prediction', 'win64 sysv'),
   labItem('ece481', MpuLabType.PIPELINING_HAZARDS, '10. Pipelining Hazards Lab', 'Data (RAW / Load-Use) and control hazards with cycle stepping & manual NOP injection', 'hazard nop stall branch'),
+  labItem('ece481', MpuLabType.LINUX_KERNEL_TRACER, '11. Linux Kernel Source & Call Graph Tracer', 'D3 subsystem call-hierarchy graph, Kconfig-to-C tracer, .config analyzer & monolithic vs microkernel flow', 'linux kernel kconfig d3 syscall export_symbol microkernel github'),
+  labItem('ece481', MpuLabType.MULTIPLIER_TENSOR_LAB, '12. Binary Multiplier, Wallace & Tensor Core Lab', '6-T FinFET AND cell, array multiplier, pipelined Wallace tree, CUDA FMA vs Tensor Core & ExaFLOP cluster', 'wallace tree carry save booth cuda tensor core exaflop multiplier'),
 
   // COE 362
   labItem('coe362', DsaLabType.LINKED_LIST_MULTI, '1. Linear & Multi-Linked Structures', 'Singly/Doubly linked pointer rewiring & 2D sparse matrix cross-links', 'node next prev'),

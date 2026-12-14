@@ -177,4 +177,95 @@ input[type="range"] {
   }
 }
 
+/* D3 Kernel Dependency Graph: interactive node hover pulse & focus feedback */
+@keyframes kernelNodePulseRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  75% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
 
+@keyframes kernelNodePulseOuter {
+  0% {
+    transform: scale(1.05);
+    opacity: 0.55;
+  }
+  85% {
+    transform: scale(2.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.45);
+    opacity: 0;
+  }
+}
+
+.graph-node .node-core,
+.graph-node .node-export-dot {
+  transform-origin: 0px 0px;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.graph-node.is-hovered .node-core,
+.graph-node.is-hovered .node-export-dot {
+  transform: scale(1.18);
+}
+
+.graph-node .node-hover-pulse,
+.graph-node .node-hover-pulse-outer {
+  transform-origin: 0px 0px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.graph-node.is-hovered .node-hover-pulse {
+  animation: kernelNodePulseRing 1.35s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.graph-node.is-hovered .node-hover-pulse-outer {
+  animation: kernelNodePulseOuter 1.35s cubic-bezier(0.16, 1, 0.3, 1) 0.42s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-node .node-core,
+  .graph-node .node-export-dot {
+    transition: none;
+  }
+  .graph-node.is-hovered .node-hover-pulse {
+    animation: none;
+    transform: scale(1.45);
+    opacity: 0.55;
+  }
+  .graph-node.is-hovered .node-hover-pulse-outer {
+    animation: none;
+    opacity: 0;
+  }
+}
+@keyframes wallaceWireFlow {
+  0% {
+    stroke-dashoffset: 24;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.wallace-wire-flow {
+  stroke-dasharray: 6 6;
+  animation: wallaceWireFlow 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallace-wire-flow {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}

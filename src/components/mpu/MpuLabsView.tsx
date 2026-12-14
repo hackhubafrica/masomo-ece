@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { MpuCourseCode, MpuLabType } from '../../types/microprocessor';
+import { StudyNote } from '../../types/notes';
 import { SearchHighlightTarget } from '../../types/knowledgeGraph';
+import { BinaryMultiplierTensorLab } from './BinaryMultiplierTensorLab';
+import { KernelTracerView } from '../kernel/KernelTracerView';
 import { CpuBusFlowLab } from './CpuBusFlowLab';
 import { Decoder74LS138Lab } from './Decoder74LS138Lab';
 import { ESP32PeripheralLab } from './ESP32PeripheralLab';
@@ -19,6 +22,8 @@ interface MpuLabsViewProps {
   activeLab: MpuLabType;
   onSelectLab: (lab: MpuLabType) => void;
   onOpenTheory: (subTab?: 'principles' | 'isa' | 'timeline' | 'essays') => void;
+  onSaveNote?: (note: StudyNote) => void;
+  onOpenNotes?: () => void;
   highlightTarget?: SearchHighlightTarget | null;
 }
 
@@ -66,6 +71,11 @@ const LAB_CATALOG: Record<
       id: MpuLabType.INTEL_X86_ISA,
       title: '8. Intel x86 ISA Lab',
       subtitle: '8086 segmentation, IA-32 & 8th Gen x86-64 paging',
+    },
+    {
+      id: MpuLabType.MULTIPLIER_TENSOR_LAB,
+      title: '9. Binary Multiplier, Wallace & Tensor Core Lab',
+      subtitle: '6-T AND cell, 4/8-bit array, Wallace 3:2 tree & Tensor MAC',
     },
   ],
   ece481: [
@@ -119,6 +129,16 @@ const LAB_CATALOG: Record<
       title: '10. Pipelining Hazards Lab',
       subtitle: 'RAW/Load-Use/Control hazards, stepper & manual NOP injection',
     },
+    {
+      id: MpuLabType.LINUX_KERNEL_TRACER,
+      title: '11. Linux Kernel Source & Call Graph Tracer',
+      subtitle: 'D3 call hierarchy, Kconfig->C trace, .config & GitHub source links',
+    },
+    {
+      id: MpuLabType.MULTIPLIER_TENSOR_LAB,
+      title: '12. Binary Multiplier, Wallace & Tensor Core Lab',
+      subtitle: '6-T AND cell, array multiplier, pipelined Wallace tree & ExaFLOP Tensor Cores',
+    },
   ],
 };
 
@@ -127,6 +147,8 @@ export const MpuLabsView: React.FC<MpuLabsViewProps> = ({
   activeLab,
   onSelectLab,
   onOpenTheory,
+  onSaveNote,
+  onOpenNotes,
   highlightTarget,
 }) => {
   const is382 = course === 'ece382';
@@ -244,6 +266,20 @@ export const MpuLabsView: React.FC<MpuLabsViewProps> = ({
       {activeLab === MpuLabType.INTEL_X86_ISA && <IntelX86IsaLab />}
       {activeLab === MpuLabType.INTEL_ARCHITECTURE && <IntelArchitectureLab />}
       {activeLab === MpuLabType.PIPELINING_HAZARDS && <PipeliningHazardsLab />}
+      {activeLab === MpuLabType.LINUX_KERNEL_TRACER && (
+        <KernelTracerView
+          activeCourse={course}
+          onSaveNote={onSaveNote ?? (() => {})}
+          onOpenNotes={onOpenNotes ?? (() => {})}
+        />
+      )}
+      {activeLab === MpuLabType.MULTIPLIER_TENSOR_LAB && (
+        <BinaryMultiplierTensorLab
+          activeCourse={course}
+          onSaveNote={onSaveNote}
+          onOpenNotes={onOpenNotes}
+        />
+      )}
       </div>
     </div>
   );

@@ -1,4 +1,6 @@
 import React from 'react';
+import { FormulaBlock, InlineFormula } from './FormulaRenderer';
+import { InteractiveMarkdownTable, TableColumnAlign } from './InteractiveMarkdownTable';
 
 interface MarkdownRendererProps {
   markdown: string;
@@ -16,7 +18,7 @@ function isSafeHttpUrl(url: string): boolean {
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const pattern =
-    /(==[^=]+==|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+    /(==[^=]+==|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`|\$[^\s$][^$\n]*?[^\s$]\$|\$[^\s$]\$|\[[^\]]+\]\([^)]+\))/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   let keyCounter = 0;
@@ -64,6 +66,8 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
           {token.slice(1, -1)}
         </code>
       );
+    } else if (token.startsWith('$') && token.endsWith('$')) {
+      nodes.push(<InlineFormula key={key} tex={token.slice(1, -1)} />);
     } else if (token.startsWith('[')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch && isSafeHttpUrl(linkMatch[2].trim())) {
@@ -93,21 +97,62 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   return nodes;
 }
 
-function isTableSeparator(line: string): boolean {
+export function isMarkdownTableSeparator(line: string): boolean {
   const trimmed = line.trim();
   return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(trimmed);
 }
 
-function splitTableRow(line: string): string[] {
-  const stripped = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return stripped.split('|').map((cell) => cell.trim());
+export function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  let inBackticks = false;
+  let inMath = false;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inBackticks = !inBackticks;
+      current += ch;
+      continue;
+    }
+    if (ch === '$' && !inBackticks) {
+      inMath = !inMath;
+      current += ch;
+      continue;
+    }
+    if (ch === '|' && !inBackticks && !inMath) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
 }
+
+export function parseMarkdownTableAlignments(separatorLine: string): TableColumnAlign[] {
+  return splitMarkdownTableRow(separatorLine).map((cell) => {
+    const c = cell.trim();
+    if (c.startsWith(':') && c.endsWith(':')) return 'center';
+    if (c.endsWith(':')) return 'right';
+    return 'left';
+  });
+}
+
+const MATH_FENCE_LANGS = new Set(['math', 'latex', 'tex', 'equation', 'eq']);
 
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) => {
   if (!markdown.trim()) {
     return (
       <p className="text-sm italic text-[var(--text-muted)]">
-        Nothing written yet. Switch to Write or Split view to start adding formulas, proofs, or revision summaries.
+        Nothing written yet. Switch to Write or Split view to start adding formulas, tables, or revision summaries.
       </p>
     );
   }
@@ -126,6 +171,33 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) 
       continue;
     }
 
+    // Display formula block: $$ ... $$ (single-line or multi-line)
+    if (trimmed.startsWith('$$')) {
+      const restOfOpening = trimmed.slice(2);
+      if (restOfOpening.trim().endsWith('$$') && restOfOpening.trim().length > 2) {
+        const inlineBlockTex = restOfOpening.trim().slice(0, -2).trim();
+        blocks.push(<FormulaBlock key={`b-${blockKey++}`} tex={inlineBlockTex} />);
+        i += 1;
+        continue;
+      }
+
+      const eqLines: string[] = [];
+      if (restOfOpening.trim()) eqLines.push(restOfOpening.trim());
+      i += 1;
+      while (i < lines.length && !lines[i].trim().endsWith('$$')) {
+        eqLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length && lines[i].trim().endsWith('$$')) {
+        const beforeClose = lines[i].trim().slice(0, -2).trim();
+        if (beforeClose) eqLines.push(beforeClose);
+        i += 1;
+      }
+      blocks.push(<FormulaBlock key={`b-${blockKey++}`} tex={eqLines.join('\n')} />);
+      continue;
+    }
+
+    // Fenced code block or math/equation fence
     if (trimmed.startsWith('```')) {
       const lang = trimmed.slice(3).trim();
       const codeLines: string[] = [];
@@ -137,21 +209,32 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) 
       if (i < lines.length && lines[i].trim().startsWith('```')) {
         i += 1;
       }
-      blocks.push(
-        <div
-          key={`b-${blockKey++}`}
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] overflow-x-auto"
-        >
-          {lang && (
-            <div className="border-b border-[var(--border-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-muted)]">
-              {lang}
-            </div>
-          )}
-          <pre className="p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre overflow-x-auto">
-            <code>{codeLines.join('\n')}</code>
-          </pre>
-        </div>
-      );
+
+      if (MATH_FENCE_LANGS.has(lang.toLowerCase())) {
+        blocks.push(
+          <FormulaBlock
+            key={`b-${blockKey++}`}
+            tex={codeLines.join('\n')}
+            label={lang.toLowerCase() === 'equation' ? 'Engineering Equation' : `Formula (${lang})`}
+          />
+        );
+      } else {
+        blocks.push(
+          <div
+            key={`b-${blockKey++}`}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] overflow-x-auto"
+          >
+            {lang && (
+              <div className="border-b border-[var(--border-subtle)] px-3 py-1 font-mono text-[11px] text-[var(--text-muted)]">
+                {lang}
+              </div>
+            )}
+            <pre className="p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre overflow-x-auto">
+              <code>{codeLines.join('\n')}</code>
+            </pre>
+          </div>
+        );
+      }
       continue;
     }
 
@@ -194,39 +277,24 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) 
       continue;
     }
 
-    if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
-      const headerCells = splitTableRow(trimmed);
+    // Interactive Markdown Table
+    if (trimmed.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) {
+      const headerCells = splitMarkdownTableRow(trimmed);
+      const alignments = parseMarkdownTableAlignments(lines[i + 1]);
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
-        rows.push(splitTableRow(lines[i]));
+        rows.push(splitMarkdownTableRow(lines[i]));
         i += 1;
       }
       blocks.push(
-        <div key={`b-${blockKey++}`} className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-muted)]">
-                {headerCells.map((cell, ci) => (
-                  <th key={ci} className="px-3 py-2 font-semibold text-[var(--text-primary)]">
-                    {renderInlineMarkdown(cell)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {rows.map((row, ri) => (
-                <tr key={ri}>
-                  {headerCells.map((_, ci) => (
-                    <td key={ci} className="px-3 py-2 text-[var(--text-secondary)]">
-                      {renderInlineMarkdown(row[ci] ?? '')}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <InteractiveMarkdownTable
+          key={`b-${blockKey++}`}
+          headers={headerCells}
+          alignments={alignments}
+          rows={rows}
+          renderCell={renderInlineMarkdown}
+        />
       );
       continue;
     }
@@ -310,7 +378,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ markdown }) 
       lines[i].trim() !== '' &&
       !lines[i].trim().startsWith('#') &&
       !lines[i].trim().startsWith('```') &&
+      !lines[i].trim().startsWith('$$') &&
       !lines[i].trim().startsWith('>') &&
+      !(lines[i].trim().includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim()) &&
       !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())

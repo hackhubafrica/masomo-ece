@@ -5,7 +5,15 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawBase = process.env.VITE_BASE_PATH?.trim();
+  const base = rawBase
+    ? `${rawBase.replace(/\/+$/, '')}/`
+    : process.env.GITHUB_PAGES === 'true'
+    ? '/masomo-ece/'
+    : '/';
+
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),

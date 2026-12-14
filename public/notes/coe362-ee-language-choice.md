@@ -3,6 +3,7 @@ id: note-ee-dsa-language
 course: coe362
 topicId: dsa-adt-abstraction
 title: Which Language Should an Electrical Engineer Master for DSA?
+tags: [cpp, embedded-c, python, career-guide]
 isHighlighted: true
 createdAt: 1765312600000
 updatedAt: 1765312600000

@@ -6,6 +6,7 @@ export interface StudyNote {
   topicId: string;
   title: string;
   content: string;
+  tags?: string[];
   isHighlighted?: boolean;
   sourcePath?: string;
   createdAt: number;

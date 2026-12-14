@@ -9,6 +9,7 @@ export const SEEDED_EE_DSA_NOTES: StudyNote[] = [
     course: 'coe362',
     topicId: 'dsa-adt-abstraction',
     title: 'Which Language Should an Electrical Engineer Master for DSA?',
+    tags: ['cpp', 'embedded-c', 'python', 'career-guide'],
     isHighlighted: true,
     sourcePath: 'notes/coe362-ee-language-choice.md',
     createdAt: 1765312600000,
@@ -36,6 +37,7 @@ For an electrical engineer, DSA requirements span **two worlds**: deterministic 
     course: 'coe362',
     topicId: 'dsa-multi-linked',
     title: 'Essential Data Structures for Electrical Engineers',
+    tags: ['ring-buffer', 'sparse-matrix', 'isr-safe', 'exam-core'],
     isHighlighted: true,
     sourcePath: 'notes/coe362-ee-data-structures.md',
     createdAt: 1765312620000,
@@ -61,6 +63,7 @@ For an electrical engineer, DSA requirements span **two worlds**: deterministic 
     course: 'coe362',
     topicId: 'dsa-asymptotic',
     title: 'Essential EE Algorithms & Large-Dataset Optimization',
+    tags: ['fft', 'graph-algorithms', 'competitive-dsa', 'numerical-methods'],
     isHighlighted: true,
     sourcePath: 'notes/coe362-ee-algorithms-competitive.md',
     createdAt: 1765312640000,
@@ -93,21 +96,32 @@ export function loadStudyNotes(): StudyNote[] {
     const raw = window.localStorage.getItem(STUDY_NOTES_STORAGE_KEY);
     const alreadySeeded = window.localStorage.getItem(STUDY_NOTES_SEED_FLAG_KEY) === '1';
 
+    const seededTagMap = new Map(
+      SEEDED_EE_DSA_NOTES.map((seed) => [seed.id, seed.tags ?? []])
+    );
+
     let existing: StudyNote[] = [];
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        existing = parsed.filter(
-          (item): item is StudyNote =>
-            Boolean(item) &&
-            typeof item.id === 'string' &&
-            typeof item.course === 'string' &&
-            typeof item.topicId === 'string' &&
-            typeof item.title === 'string' &&
-            typeof item.content === 'string' &&
-            typeof item.createdAt === 'number' &&
-            typeof item.updatedAt === 'number'
-        );
+        existing = parsed
+          .filter(
+            (item): item is StudyNote =>
+              Boolean(item) &&
+              typeof item.id === 'string' &&
+              typeof item.course === 'string' &&
+              typeof item.topicId === 'string' &&
+              typeof item.title === 'string' &&
+              typeof item.content === 'string' &&
+              typeof item.createdAt === 'number' &&
+              typeof item.updatedAt === 'number'
+          )
+          .map((item) => ({
+            ...item,
+            tags: Array.isArray(item.tags)
+              ? item.tags.filter((t): t is string => typeof t === 'string')
+              : seededTagMap.get(item.id) ?? [],
+          }));
       }
     }
 

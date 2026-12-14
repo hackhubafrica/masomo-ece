@@ -30,6 +30,8 @@ export enum MpuLabType {
   INTEL_X86_ISA = 'intel_x86_isa',
   INTEL_ARCHITECTURE = 'intel_architecture',
   PIPELINING_HAZARDS = 'pipelining_hazards',
+  LINUX_KERNEL_TRACER = 'linux_kernel_tracer',
+  MULTIPLIER_TENSOR_LAB = 'multiplier_tensor_lab',
 }
 
 export interface MpuSyllabusTopic {
