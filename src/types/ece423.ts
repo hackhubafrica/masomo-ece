@@ -20,6 +20,7 @@ export enum LabType {
   LINE_CODING = 'line_coding',
   DELTA_MOD = 'delta_mod',
   DIGITAL_MOD = 'digital_mod',
+  ANALOG_FILTERS_SYSID = 'analog_filters_sysid',
 }
 
 export type LineCodingScheme = 'unipolar_nrz' | 'polar_nrz' | 'polar_rz' | 'manchester' | 'bipolar_ami';

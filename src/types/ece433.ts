@@ -12,6 +12,7 @@ export enum ControlLabType {
   BODE_COMP = 'bode_comp',
   STATE_CANONICAL = 'state_canonical',
   POLE_OBSERVER = 'pole_observer',
+  PYCIRCUITS_CONTROL = 'pycircuits_control',
 }
 
 export interface ControlSyllabusTopic {

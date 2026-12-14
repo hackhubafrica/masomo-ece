@@ -8,6 +8,13 @@ import {
 } from 'lucide-react';
 import { ControlLabType } from '../../types/ece433';
 import { SearchHighlightTarget } from '../../types/knowledgeGraph';
+import { PyCircuitsControlLab } from './PyCircuitsControlLab';
+import { polyMul } from '../../utils/pycircuits/linalg';
+import {
+  analyzeStability,
+  nyquistResponse,
+  transferFunctionToStateSpace,
+} from '../../utils/pycircuits/controlEngine';
 import {
   analyzeFrequencyCompensation,
   analyzeGeneralStateSpace2x2,
@@ -36,6 +43,7 @@ const LAB_TABS: { id: ControlLabType; label: string }[] = [
   { id: ControlLabType.BODE_COMP, label: 'Bode Lead & Lag' },
   { id: ControlLabType.STATE_CANONICAL, label: 'State-Space & e^(At)' },
   { id: ControlLabType.POLE_OBSERVER, label: 'Pole & Observer' },
+  { id: ControlLabType.PYCIRCUITS_CONTROL, label: 'PyCircuits Loops & LQR' },
 ];
 
 function formatComplex(re: number, im: number): string {
@@ -178,6 +186,52 @@ export const ControlLabsView: React.FC<ControlLabsViewProps> = ({
     (Math.asin(Math.max(-0.99, Math.min(0.99, (1 - alphaLead) / (1 + alphaLead)))) *
       180) /
     Math.PI;
+
+  // Live PyCircuits Control Engine Nyquist & Closed-Loop Stability for Bode Lead & Lag tab
+  const pyCircuitsBodeNyquist = useMemo(() => {
+    try {
+      const gNum = [56 * bodePlantK];
+      const gDen = [1, 18, 56, 0];
+      let cNum = [kc];
+      let cDen = [1];
+
+      if (compType === 'lead') {
+        cNum = [kc * tauLead, kc];
+        cDen = [alphaLead * tauLead, 1];
+      } else if (compType === 'lag') {
+        cNum = [kc * tauLag, kc];
+        cDen = [betaLag * tauLag, 1];
+      } else if (compType === 'lead_lag') {
+        cNum = polyMul([kc * tauLead, kc], [tauLag, 1]);
+        cDen = polyMul([alphaLead * tauLead, 1], [betaLag * tauLag, 1]);
+      } else if (compType === 'pd') {
+        cNum = [kc * tauLead, kc];
+        cDen = [0.05 * tauLead, 1];
+      } else {
+        cNum = [kc * tauLag, kc];
+        cDen = [tauLag, 0];
+      }
+
+      const lNum = polyMul(cNum, gNum);
+      const lDen = polyMul(cDen, gDen);
+
+      const uncompModel = transferFunctionToStateSpace(gNum, gDen);
+      const compModel = transferFunctionToStateSpace(lNum, lDen);
+
+      // Closed-loop denominator D_cl(s) = D_L(s) + N_L(s)
+      const lenDiff = lDen.length - lNum.length;
+      const clDen = lDen.map((d, i) => d + (i >= lenDiff ? lNum[i - lenDiff] : 0));
+      const clModel = transferFunctionToStateSpace(lNum, clDen);
+
+      return {
+        uncompNyquist: nyquistResponse(uncompModel),
+        compNyquist: nyquistResponse(compModel),
+        clStability: analyzeStability(clModel),
+      };
+    } catch {
+      return null;
+    }
+  }, [bodePlantK, compType, kc, alphaLead, tauLead, betaLag, tauLag]);
 
   // Computed State-Space
   const ssResult = useMemo(() => {
@@ -681,6 +735,83 @@ export const ControlLabsView: React.FC<ControlLabsViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Live PyCircuits Nyquist Stability Curve */}
+            {pyCircuitsBodeNyquist && (() => {
+              const compPos = pyCircuitsBodeNyquist.compNyquist.positiveBranch;
+              const compNeg = pyCircuitsBodeNyquist.compNyquist.negativeBranch;
+              const unPos = pyCircuitsBodeNyquist.uncompNyquist.positiveBranch;
+              const zoomSpan = 2.8;
+              const cx = 310;
+              const cy = 125;
+              const toX = (re: number) => cx + (re / zoomSpan) * 230;
+              const toY = (im: number) => cy - (im / zoomSpan) * 98;
+              const clip = (p: { re: number; im: number }) =>
+                Math.abs(p.re) <= zoomSpan * 1.35 && Math.abs(p.im) <= zoomSpan * 1.35;
+              const mkPath = (pts: { re: number; im: number }[]) =>
+                pts
+                  .filter(clip)
+                  .map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(p.re).toFixed(1)} ${toY(p.im).toFixed(1)}`)
+                  .join(' ');
+              const critX = toX(-1);
+              const critY = toY(0);
+              const stableCl = pyCircuitsBodeNyquist.clStability.asymptoticStable;
+
+              return (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-950 dark:text-slate-50">
+                        Live PyCircuits Nyquist Stability Curve L(jω) = C(jω)G(jω)
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Dashed slate: Uncompensated G(jω) · Solid blue: Compensated L(jω) · Unit circle |L|=1
+                      </p>
+                    </div>
+                    <div
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                        stableCl
+                          ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                      }`}
+                    >
+                      {stableCl ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                      <span>
+                        {stableCl ? 'Closed-Loop Stable' : 'Closed-Loop Unstable'} · N = {pyCircuitsBodeNyquist.compNyquist.encirclementsCw} CW
+                      </span>
+                    </div>
+                  </div>
+
+                  <svg
+                    viewBox="0 0 620 250"
+                    className="w-full h-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+                    role="img"
+                    aria-label="Live Nyquist stability curve comparing uncompensated and compensated loop transfer functions"
+                  >
+                    <line x1={30} y1={cy} x2={590} y2={cy} stroke="var(--theme-chart-grid)" strokeWidth="1.2" />
+                    <line x1={cx} y1={14} x2={cx} y2={236} stroke="var(--theme-chart-grid)" strokeWidth="1.2" />
+                    <ellipse
+                      cx={cx}
+                      cy={cy}
+                      rx={(1 / zoomSpan) * 230}
+                      ry={(1 / zoomSpan) * 98}
+                      fill="none"
+                      stroke="#94a3b8"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                    <path d={mkPath(unPos)} fill="none" stroke="var(--theme-wire-muted)" strokeDasharray="5 4" strokeWidth="1.7" />
+                    <path d={mkPath(compPos)} fill="none" stroke="#0284c7" strokeWidth="2.4" />
+                    <path d={mkPath(compNeg)} fill="none" stroke="#0284c7" strokeDasharray="4 4" strokeWidth="1.3" opacity="0.6" />
+                    <line x1={critX - 6} y1={critY - 6} x2={critX + 6} y2={critY + 6} stroke="#dc2626" strokeWidth="2.3" />
+                    <line x1={critX - 6} y1={critY + 6} x2={critX + 6} y2={critY - 6} stroke="#dc2626" strokeWidth="2.3" />
+                    <text x={critX + 8} y={critY - 7} fontSize="10.5" fontWeight="700" fontFamily="monospace" fill="#dc2626">
+                      (−1, j0)
+                    </text>
+                  </svg>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
@@ -1283,6 +1414,11 @@ export const ControlLabsView: React.FC<ControlLabsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* ================================================================== */}
+      {/* LAB 5: PYCIRCUITS BLOCK DIAGRAMS, NYQUIST, ROOT LOCUS & LQR        */}
+      {/* ================================================================== */}
+      {activeLab === ControlLabType.PYCIRCUITS_CONTROL && <PyCircuitsControlLab />}
       </div>
     </div>
   );

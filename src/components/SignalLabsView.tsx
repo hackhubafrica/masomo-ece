@@ -25,6 +25,7 @@ import {
   LineCodingScheme,
 } from '../types/ece423';
 import { SearchHighlightTarget } from '../types/knowledgeGraph';
+import { PyCircuitsSignalLab } from './PyCircuitsSignalLab';
 
 interface SignalLabsViewProps {
   activeLab: LabType;
@@ -39,6 +40,7 @@ const LAB_TABS: { id: LabType; label: string }[] = [
   { id: LabType.LINE_CODING, label: '03. Line Coding' },
   { id: LabType.DELTA_MOD, label: '04. Delta Modulation' },
   { id: LabType.DIGITAL_MOD, label: '05. Digital Modulation' },
+  { id: LabType.ANALOG_FILTERS_SYSID, label: '06. Filters & System ID' },
 ];
 
 export const SignalLabsView: React.FC<SignalLabsViewProps> = ({
@@ -1806,6 +1808,11 @@ export const SignalLabsView: React.FC<SignalLabsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* ================================================================== */}
+      {/* LAB 6: PYCIRCUITS ANALOG FILTERS & SYSTEM IDENTIFICATION           */}
+      {/* ================================================================== */}
+      {activeLab === LabType.ANALOG_FILTERS_SYSID && <PyCircuitsSignalLab />}
       </div>
     </div>
   );

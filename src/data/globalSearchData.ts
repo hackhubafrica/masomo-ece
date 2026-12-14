@@ -297,20 +297,25 @@ const LAB_ENTRIES: GlobalSearchItem[] = [
   labItem('ece423', LabType.LINE_CODING, '03. Baseband Line Coding Lab', 'Unipolar NRZ, Polar RZ, Manchester, AMI & HDB3 PSD waveforms', 'clock recovery dc wander'),
   labItem('ece423', LabType.DELTA_MOD, '04. Delta Modulation & Slope Overload', '1-bit staircase tracking, granular noise & adaptive step threshold', 'adaptive dm'),
   labItem('ece423', LabType.DIGITAL_MOD, '05. Digital Modulation & BER Lab', 'ASK, BPSK, QPSK, BFSK, MSK & 16-QAM constellations + AWGN Q-function BER', 'iq constellation'),
+  labItem('ece423', LabType.ANALOG_FILTERS_SYSID, '06. Analog Filters & System ID (PyCircuits)', 'Butterworth, Chebyshev Type I SOS design & Sanathanan-Koerner frequency-response fit', 'butterworth chebyshev filter system id sanathanan koerner pycircuits'),
 
   // ECE 433
   labItem('ece433', ControlLabType.PID_WINDUP, 'PID, Ziegler–Nichols & Anti-Windup Lab', 'Closed-loop step overshoot, actuator saturation & back-calculation clamping', 'tuning integral windup'),
   labItem('ece433', ControlLabType.BODE_COMP, 'Bode Lead & Lag Compensation Lab', 'Phase margin boost, gain crossover shaping & lead-lag corner frequencies', 'nyquist phase margin'),
   labItem('ece433', ControlLabType.STATE_CANONICAL, 'State-Space & Matrix Exponential e^(At)', 'Controllable/observable canonical forms & state transition response', 'ccf ocf eigenvalue'),
   labItem('ece433', ControlLabType.POLE_OBSERVER, 'Pole Placement & Luenberger Observer Lab', 'Ackermann gain K, observer gain L & integral servo tracking', 'state feedback'),
+  labItem('ece433', ControlLabType.PYCIRCUITS_CONTROL, 'PyCircuits Loops, Nyquist, Root Locus & LQR', 'Multi-block diagram reduction, Nyquist & Root Locus plots, ZN, Ackermann & Hamiltonian CARE LQR', 'interconnect block diagram root locus nyquist lqr ackermann ziegler nichols pycircuits'),
 
   // ECE 471 (PowerLabsView + PowerBenchView sims)
   labItem('ece471', PowerLabType.LINE_CORONA, 'Transmission Line Parameters & Peek Corona Lab', 'AC/DC resistance, GMR, bundled inductance/capacitance & corona V_d / P_c', 'gmr peek corona bundles'),
   labItem('ece471', PowerLabType.DISPATCH_AGC, 'Economic Dispatch & AGC Frequency Lab', 'Lambda-iteration generator scheduling & governor droop / integral ACE', 'lambda dispatch droop'),
+  labItem('ece471', PowerLabType.PYCIRCUITS_MNA, 'PyCircuits Buck Converter & MNA Netlist Lab', 'Open/closed-loop DCM Buck PID, parameter sweeps & Shockley diode MNA transient solver', 'buck converter dc-dc pwm mna netlist diode rectifier switch pycircuits'),
   labItem('ece471', 'symmetrical_faults', 'Symmetrical & Fault Simulator', 'Fortescue 0/1/2 phasors plus balanced 3-phase & SLG/LL/DLG fault solver', 'fortescue slg ll dlg', 'symmetrical_faults'),
   labItem('ece471', 'transients_protection', 'Traveling Wave & Protection Lab', 'Bewley reflection lattice, Mho distance Zones 1–3 & IEC IDMT curves', 'bewley mho relay idmt', 'transients_protection'),
   labItem('ece471', 'ems_simulation', 'Energy Management Simulation (ZIP + WLS)', 'Coupled steady-state ZIP voltage stability and WLS state estimation', 'ems zip load wls scada bad data', 'ems_simulation'),
   labItem('ece471', 'zbus_sc', 'Z_bus Short-Circuit & IEC 60909', 'Multi-bus 4×4 Z_bus inversion, peak current i_p & bus sag profile', 'iec 60909 fault zbus', 'zbus_sc'),
+  labItem('ece471', 'ac_power_flow', 'Newton-Raphson AC Power Flow Solver', 'Polar Newton-Raphson solver for multi-node transmission bus |V|, δ°, branch losses & PV→PQ Q-limits', 'newton raphson ac power flow load flow ybus jacobian bus voltage phase angle', 'ac_power_flow'),
+  labItem('ece471', 'mna_distribution', 'Multi-Bus MNA Distribution Network Solver', 'PyCircuits MNA circuit netlist solver for multi-bus feeders, node voltages & switched capacitor banks', 'mna netlist node voltage distribution feeder radial ring microgrid pycircuits', 'mna_distribution'),
   labItem('ece471', 'tx_zip_networks', 'Transformer 2×2 Y_bus & ZIP Loads', 'Asymmetric off-nominal tap/phase-shift transformer Y_bus & P-V curves', 'tap changer phase shift zip', 'tx_zip_networks'),
   labItem('ece471', 'emt_simulator', 'Dommel EMT Transient Lab', 'Microsecond trapezoidal EMTP switching transient solver', 'emtp bergeron trapezoidal', 'emt_simulator'),
   labItem('ece471', 'state_estimation', 'EMS WLS State Estimation Lab', 'Gauss-Newton WLS solver, chi-squared check & normalized residual test', 'wls jacobian scada', 'state_estimation'),

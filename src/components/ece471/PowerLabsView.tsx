@@ -3,8 +3,10 @@ import {
   Activity,
   BookOpen,
   Cable,
+  Cpu,
   Zap,
 } from 'lucide-react';
+import { PyCircuitsPowerMnaLab } from './PyCircuitsPowerMnaLab';
 import {
   CartesianGrid,
   Legend,
@@ -33,7 +35,7 @@ interface PowerLabsViewProps {
   highlightTarget?: SearchHighlightTarget | null;
 }
 
-type LabSubView = 'line_params' | 'peek_corona' | 'dispatch_agc';
+type LabSubView = 'line_params' | 'peek_corona' | 'dispatch_agc' | 'pycircuits_mna';
 
 const LAB_CARDS: {
   id: LabSubView;
@@ -59,6 +61,12 @@ const LAB_CARDS: {
     subtitle: 'λ-Iteration & Frequency Droop/AGC',
     icon: Activity,
   },
+  {
+    id: 'pycircuits_mna',
+    label: 'Buck & MNA Netlist Lab',
+    subtitle: 'DCM Buck, Sampled PID & Diode MNA',
+    icon: Cpu,
+  },
 ];
 
 export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
@@ -68,14 +76,20 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
   highlightTarget,
 }) => {
   const [subLab, setSubLab] = useState<LabSubView>(() =>
-    activeLab === PowerLabType.DISPATCH_AGC ? 'dispatch_agc' : 'line_params'
+    activeLab === PowerLabType.DISPATCH_AGC
+      ? 'dispatch_agc'
+      : activeLab === PowerLabType.PYCIRCUITS_MNA
+      ? 'pycircuits_mna'
+      : 'line_params'
   );
   const [highlightedLabId, setHighlightedLabId] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeLab === PowerLabType.DISPATCH_AGC) {
       setSubLab('dispatch_agc');
-    } else if (activeLab === PowerLabType.LINE_CORONA && subLab === 'dispatch_agc') {
+    } else if (activeLab === PowerLabType.PYCIRCUITS_MNA) {
+      setSubLab('pycircuits_mna');
+    } else if (activeLab === PowerLabType.LINE_CORONA && (subLab === 'dispatch_agc' || subLab === 'pycircuits_mna')) {
       setSubLab('line_params');
     }
   }, [activeLab, subLab]);
@@ -85,12 +99,19 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
       const tid = highlightTarget.targetId;
       if (tid === PowerLabType.DISPATCH_AGC) {
         setSubLab('dispatch_agc');
+      } else if (tid === PowerLabType.PYCIRCUITS_MNA) {
+        setSubLab('pycircuits_mna');
       } else if (tid === PowerLabType.LINE_CORONA) {
         setSubLab('line_params');
       }
       setHighlightedLabId(tid);
       const scrollTimer = window.setTimeout(() => {
-        const cardKey = tid === PowerLabType.DISPATCH_AGC ? 'dispatch_agc' : 'line_params';
+        const cardKey =
+          tid === PowerLabType.DISPATCH_AGC
+            ? 'dispatch_agc'
+            : tid === PowerLabType.PYCIRCUITS_MNA
+            ? 'pycircuits_mna'
+            : 'line_params';
         document
           .getElementById(`ece471-lab-card-${cardKey}`)
           ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -109,6 +130,8 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
     setSubLab(id);
     if (id === 'dispatch_agc') {
       onSelectLab(PowerLabType.DISPATCH_AGC);
+    } else if (id === 'pycircuits_mna') {
+      onSelectLab(PowerLabType.PYCIRCUITS_MNA);
     } else {
       onSelectLab(PowerLabType.LINE_CORONA);
     }
@@ -258,13 +281,14 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
         </button>
       </div>
 
-      {/* 3-Simulator Selector */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {/* 4-Simulator Selector */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {LAB_CARDS.map((card) => {
           const Icon = card.icon;
           const active = subLab === card.id;
           const isHighlighted =
             (highlightedLabId === PowerLabType.DISPATCH_AGC && card.id === 'dispatch_agc') ||
+            (highlightedLabId === PowerLabType.PYCIRCUITS_MNA && card.id === 'pycircuits_mna') ||
             (highlightedLabId === PowerLabType.LINE_CORONA &&
               (card.id === 'line_params' || card.id === 'peek_corona'));
           return (
@@ -302,6 +326,7 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
       <div
         className={`rounded-2xl transition-all ${
           (highlightedLabId === PowerLabType.DISPATCH_AGC && subLab === 'dispatch_agc') ||
+          (highlightedLabId === PowerLabType.PYCIRCUITS_MNA && subLab === 'pycircuits_mna') ||
           (highlightedLabId === PowerLabType.LINE_CORONA &&
             (subLab === 'line_params' || subLab === 'peek_corona'))
             ? 'ring-2 ring-emerald-500/80 dark:ring-emerald-400/80 ring-offset-2 dark:ring-offset-slate-950 p-1 -m-1'
@@ -1048,6 +1073,11 @@ export const PowerLabsView: React.FC<PowerLabsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* ================================================================== */}
+      {/* LAB 4: PYCIRCUITS BUCK CONVERTER & MNA CIRCUIT NETLIST LAB         */}
+      {/* ================================================================== */}
+      {subLab === 'pycircuits_mna' && <PyCircuitsPowerMnaLab />}
       </div>
     </div>
   );

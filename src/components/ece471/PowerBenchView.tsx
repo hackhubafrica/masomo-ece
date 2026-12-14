@@ -27,6 +27,8 @@ import {
   WlsStateEstPanel,
   ZbusShortCircuitPanel,
 } from './PowerAdvancedSimulators';
+import { PowerMnaDistributionPanel } from './PowerMnaDistributionPanel';
+import { PowerNewtonFlowPanel } from './PowerNewtonFlowPanel';
 import {
   cloneSequenceGraph,
   SequenceNetworkD3Section,
@@ -59,6 +61,8 @@ export type PowerBenchTabId =
   | 'transients_protection'
   | 'ems_simulation'
   | 'tx_zip_networks'
+  | 'ac_power_flow'
+  | 'mna_distribution'
   | 'zbus_sc'
   | 'emt_simulator'
   | 'state_estimation'
@@ -108,6 +112,20 @@ const BENCH_ITEMS: PowerBenchNavItem[] = [
     label: 'Z_bus Short-Circuit & IEC 60909',
     category: 'Faults & Protection',
     description: 'Multi-bus 4×4 Z_bus matrix inversion, IEC 60909 peak factor κ, i_p, and bus voltage sag profile.',
+  },
+  {
+    id: 'ac_power_flow',
+    shortCode: 'NRPF',
+    label: 'Newton-Raphson AC Power Flow',
+    category: 'Networks & Dispatch',
+    description: 'Polar Newton-Raphson solver computing bus voltage magnitudes |V|, phase angles δ°, branch losses, and Jacobian convergence.',
+  },
+  {
+    id: 'mna_distribution',
+    shortCode: 'MNA',
+    label: 'Multi-Bus MNA Distribution',
+    category: 'Networks & Dispatch',
+    description: 'PyCircuits MNA circuit netlist solver for multi-bus AC/DC distribution feeders, node voltage sag & switched cap banks.',
   },
   {
     id: 'tx_zip_networks',
@@ -1511,6 +1529,10 @@ export const PowerBenchView: React.FC<PowerBenchViewProps> = ({
           {activeTab === 'ems_simulation' && <EnergyManagementSimPanel />}
 
           {activeTab === 'tx_zip_networks' && <TransformerZipPanel />}
+
+          {activeTab === 'ac_power_flow' && <PowerNewtonFlowPanel />}
+
+          {activeTab === 'mna_distribution' && <PowerMnaDistributionPanel />}
 
           {activeTab === 'zbus_sc' && <ZbusShortCircuitPanel />}
 

@@ -12,6 +12,7 @@ export enum PowerModule {
 export enum PowerLabType {
   LINE_CORONA = 'line_corona',
   DISPATCH_AGC = 'dispatch_agc',
+  PYCIRCUITS_MNA = 'pycircuits_mna',
   SYMMETRICAL_FAULTS = 'symmetrical_faults',
   TRANSIENTS_PROTECTION = 'transients_protection',
   TX_ZIP_NETWORKS = 'tx_zip_networks',
